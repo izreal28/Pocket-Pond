@@ -1,17 +1,13 @@
-<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
 <title>Pixel Pond</title>
+<meta name="claude:viewport-fit-sides" content="cover">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Pixel Pond">
 <meta name="theme-color" content="#000000">
-<link rel="manifest" href="manifest.webmanifest">
-<link rel="apple-touch-icon" href="icon-180.png">
-<link rel="icon" href="icon-192.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Silkscreen&family=Atkinson+Hyperlegible:wght@400;700&display=swap">
 <style>
 /* Layout: one handheld-style screen, centered, with a short control legend beneath. Single dark theme by choice. */
 :root{
@@ -173,9 +169,12 @@ function buildWorld(){
   for(let i=0;i<W*H;i++)WDT[i]=mask[i]===2?Math.pow(Math.min(1,dist[i]/34),.8):0;
   for(let x=0;x<W;x++){let k=99;for(let y=0;y<H;y++){const i=y*W+x;if(mask[i]!==2){k=0;WREF[i]=99;}else{k++;WREF[i]=k;}}}
   paintBG();
+  // rock faces standing out of the water get no water tint, caustics or ice
+  WI=WI.filter(i=>!rockVis[i]);ICEI=ICEI.filter(i=>!rockVis[i]);
 }
+let rockVis=new Uint8Array(1);
 function paintBG(){
-  const rng=mulberry(777);
+  const rng=mulberry(777);if(rockVis.length!==W*H)rockVis=new Uint8Array(W*H);else rockVis.fill(0);
   const grass=['#2a5428','#346430','#3f7437','#4a843e','#589448','#68a452'].map(PC),shadeG=['#1c3a22','#22462a','#2a5230','#325e36','#3a6a3c','#447642'].map(PC);
   const BAY4=[0,8,2,10,12,4,14,6,3,11,1,9,15,7,13,5];
   const mud=['#2e241a','#45372a','#5f4c35','#7c6444'].map(PC);
@@ -316,13 +315,41 @@ function paintBG(){
   // rocks
   const rp=['#3a3836','#58554f','#7a756c','#9d978b','#bdb6a6'].map(PC),moss=PC('#5c7c34'),mossL=PC('#7a9a44');
   const sandP=['#4a3c2c','#6e5a42','#8e7658','#b09674','#ccb490'].map(PC),basP=['#1e2024','#30333a','#464a52','#5e636c','#80858e'].map(PC);
-  function stone(cx,cy,rx,ry,pal,mt,shd=true){
-    if(shd)for(let y=Math.floor(cy-ry);y<=cy+ry+4;y++)for(let x=Math.floor(cx-rx);x<=cx+rx+4;x++){if(!inb(x,y))continue;
-      const nx=(x+.5-cx-3)/rx,ny=(y+.5-cy-3)/ry;if(nx*nx+ny*ny<=1){const c=bg[y*W+x];bg[y*W+x]=P((c&255)*.62,((c>>8)&255)*.62,((c>>16)&255)*.66);}}
-    for(let y=Math.floor(cy-ry-1);y<=cy+ry+1;y++)for(let x=Math.floor(cx-rx-1);x<=cx+rx+1;x++){if(!inb(x,y))continue;
-      const nx=(x+.5-cx)/rx,ny=(y+.5-cy)/ry,d=nx*nx+ny*ny;if(d>1+(hash(x,y)-.5)*.18)continue;
-      let l=.62-nx*.35-ny*.5+(vnoise(x/2.5,y/2.5)-.5)*.35+(bay(x,y)-.5)*.25;if(d>.8&&ny>-.1)l-=.35;
-      let c=pal[clamp(Math.floor(l*5),0,4)];if(ny<-.15&&vnoise(x/3+50,y/3)>mt)c=vnoise(x/1.5,y/1.5)>.6?mossL:moss;bg[y*W+x]=c;}}
+  const graP=['#463a38','#6a5e5a','#908480','#b6aca4','#dcd2c8'].map(PC),slaP=['#1e2a32','#30404a','#46585f','#62767c','#88a0a4'].map(PC);
+  // faceted rocks: an irregular polygon footprint extruded upward, with a lit top face, shaded side facets, creases, cracks and moss
+  function rockShape(seed,kind){const r=mulberry(seed>>>0),n=kind===1?6:kind===2?5+((r()*2)|0):7+((r()*3)|0),off=r()*TAU,v=[];
+    for(let i=0;i<n;i++){const a=off+i/n*TAU+(r()-.5)*.55,rad=kind===2?.6+r()*.5:kind===1?.84+r()*.2:.76+r()*.28;v.push([Math.cos(a)*rad,Math.sin(a)*rad]);}
+    v.sort((p1,p2)=>Math.atan2(p1[1],p1[0])-Math.atan2(p2[1],p2[0]));
+    const ang=v.map(q=>Math.atan2(q[1],q[0])),nrm=v.map((q,i)=>{const w=v[(i+1)%n],ex=w[0]-q[0],ey=w[1]-q[1],l=Math.hypot(ex,ey)||1;return [ey/l,-ex/l];});return {v,ang,nrm,n,r};}
+  function inPoly(v,x,y){let c=false;for(let i=0,j=v.length-1;i<v.length;j=i++){const xi=v[i][0],yi=v[i][1],xj=v[j][0],yj=v[j][1];if((yi>y)!==(yj>y)&&x<(xj-xi)*(y-yi)/(yj-yi)+xi)c=!c;}return c;}
+  function rock(cx,cy,rx,ry,pal,mt,o={}){const drawn=[];const kind=o.kind||0,sh=rockShape(o.seed??((cx*73+cy*151)|0),kind),{v,ang,nrm,n}=sh,h=Math.max(1,o.h??ry*.9),tp=o.taper??(kind===2?.6:kind===1?.94:.8),top=cy-h;
+    const cracks=[];for(let k=0;k<(o.cracks??(sh.r()<.6?1:0))+(o.split?1:0);k++){const a=o.split&&k===0?sh.r()*PI:sh.r()*PI;cracks.push([Math.cos(a),Math.sin(a),(sh.r()-.5)*(o.split?.15:.6)]);}
+    if(o.shd!==false)for(let y=Math.floor(cy-ry*1.1);y<=cy+ry+6;y++)for(let x=Math.floor(cx-rx*1.1);x<=cx+rx+h*.4+6;x++){if(!inb(x,y))continue;
+      if(inPoly(v,(x+.5-cx-3-h*.3)/(rx*1.02),(y+.5-cy-2.5)/(ry*.95))){const c=bg[y*W+x];bg[y*W+x]=P((c&255)*.6,((c>>8)&255)*.6,((c>>16)&255)*.64);}}
+    const steps=Math.ceil(h)+1;
+    for(let y=Math.floor(top-ry*tp-1);y<=Math.ceil(cy+ry+1);y++)for(let x=Math.floor(cx-rx-1);x<=Math.ceil(cx+rx+1);x++){if(!inb(x,y))continue;const ux=x+.5-cx;
+      // top face
+      const tx=ux/(rx*tp),ty=(y+.5-top)/(ry*tp);
+      if(inPoly(v,tx,ty)){let l=.7-tx*.2-ty*.24+(vnoise(x/2.2,y/2.2)-.5)*.3+(bay(x,y)-.5)*.2;
+        if(!inPoly(v,tx*1.16,ty*1.16))l+=tx+ty<0?.2:-.14;
+        for(const [cxr,cyr,off] of cracks){const d=tx*cyr-ty*cxr-off;if(Math.abs(d)<(o.split?.07:.035)&&Math.abs(tx*cxr+ty*cyr)<(o.split?2:.55))l-=o.split?.6:.32;}
+        let c=pal[clamp(Math.floor(l*5),0,4)];
+        if(o.speck&&hash(x*3,y*5)>.9)c=pal[4];
+        if(ty<.15&&vnoise(x/3+50,y/3)>mt)c=vnoise(x/1.5,y/1.5)>.6?mossL:moss;bg[y*W+x]=c;drawn.push(y*W+x);continue;}
+      // side facets: find the slice of the rock this pixel belongs to
+      let hit=-1,sc=1,yc=cy;for(let k=0;k<=steps;k++){const t=k/steps;sc=tp+(1-tp)*t;yc=top+(cy-top)*t;if(inPoly(v,ux/(rx*sc),(y+.5-yc)/(ry*sc))){hit=t;break;}}
+      if(hit<0)continue;
+      const a=Math.atan2((y+.5-yc)/(ry*sc),ux/(rx*sc));let e=n-1;for(let i=0;i<n;i++){const a0=ang[i],a1=i+1<n?ang[i+1]:ang[0]+TAU;let aa=a;if(aa<a0)aa+=TAU;if(aa>=a0&&aa<a1){e=i;break;}}
+      const [nx,ny]=nrm[e];let l=.5-nx*.34+ny*.03-hit*.18+(vnoise(x/2,y/1.4)-.5)*.22+(bay(x,y)-.5)*.2;
+      {const a0=ang[e],a1=e+1<n?ang[e+1]:ang[0]+TAU;let aa=a;if(aa<a0)aa+=TAU;if(Math.min(aa-a0,a1-aa)<.09)l-=.18;}
+      if(o.strata&&((hit*h/2.3)|0)%2)l-=.1;if(o.strata&&(hit*h%2.3)<.55)l-=.1;
+      for(const [cxr,cyr,off] of cracks)if(o.split&&Math.abs(ux/(rx*sc)*cyr-(y+.5-yc)/(ry*sc)*cxr-off)<.07)l-=.5;
+      if(hit>.85)l-=.1;bg[y*W+x]=pal[clamp(Math.floor(l*5),0,4)];drawn.push(y*W+x);}
+    // dark outline so each rock reads crisply; its pixels are marked as dry rock
+    for(const i of drawn)rockVis[i]=2;const seen=new Set();
+    for(const i of drawn){const x=i%W;for(const j of [i-1,i+1,i-W,i+W]){if(j<0||j>=W*H||rockVis[j]===2||seen.has(j))continue;if((j===i-1&&x===0)||(j===i+1&&x===W-1))continue;seen.add(j);const c=bg[j];bg[j]=P((c&255)*.5,((c>>8)&255)*.5,((c>>16)&255)*.55);}}
+    for(const i of drawn)rockVis[i]=1;}
+  function stone(cx,cy,rx,ry,pal,mt,shd=true){rock(cx,cy+ry*.25,rx,ry*.85,pal,mt,{kind:0,h:Math.max(1.5,ry*.45),taper:.84,cracks:0,shd});}
   // stone edging all the way around the pond: a ring of rounded cobbles sitting on the bank
   {const ring=[],seedA=rng()*50,
     // sizes come in runs (a stretch of big boulders, then smaller stones) instead of an even mix, so the edge never looks ruled
@@ -341,12 +368,18 @@ function paintBG(){
     ring.sort((p1,p2)=>p1.y-p2.y);for(const st of ring)if(inb(st.x|0,st.y|0))stone(st.x,st.y,st.rx,st.ry,st.pal,st.mt);
     // dark gaps where cobbles meet the water, so the ring reads as a wall
     for(let y=0;y<H;y++)for(let x=0;x<W;x++){const i=y*W+x;if(mask[i]===2&&dist[i]<1.5&&inb(x,y-1)){const c=bg[i];bg[i]=P((c&255)*.7,((c>>8)&255)*.7,((c>>16)&255)*.72);}}}
-  for(const r of rocks){const L=r.lvl||0;
-    if(!L)stone(r.x,r.y,r.rx,r.ry,rp,.62);
-    else{const parts=[[r.x-r.rx*.2,r.y-r.ry*.12,r.rx*.78,r.ry*.82,rp,L>1?.5:.6],[r.x+r.rx*.45,r.y+r.ry*.28,r.rx*.5,r.ry*.56,sandP,.68]];
-      if(L>1)parts.push([r.x-r.rx*.56,r.y+r.ry*.36,r.rx*.44,r.ry*.5,basP,.55]);
-      if(L>2)parts.push([r.x+r.rx*.1,r.y+r.ry*.62,r.rx*.5,r.ry*.3,['#55534e','#7c786f','#a29d92','#c4bfb2','#e0dbcc'].map(PC),.75]);
-      parts.sort((a,b)=>a[1]-b[1]);for(const q of parts)stone(...q);
+  for(const r of rocks){const L=r.lvl||0,sd=((r.x*131+r.y*71)|0)>>>0,pr=mulberry(sd),PALS=[rp,rp,graP,slaP,sandP,basP],pal=PALS[(pr()*PALS.length)|0];
+    if(!L){const kind=sd%5;
+      if(kind===0)rock(r.x,r.y,r.rx,r.ry,pal,.62,{kind:0,seed:sd,h:r.ry*.95,speck:pal===graP});
+      else if(kind===1)rock(r.x,r.y,r.rx*1.15,r.ry*.85,pal===basP?sandP:pal,.66,{kind:1,seed:sd,h:r.ry*.5,strata:true});
+      else if(kind===2)rock(r.x,r.y,r.rx*.9,r.ry,basP===pal?slaP:pal,.7,{kind:2,seed:sd,h:r.ry*1.5,speck:pal===graP});
+      else if(kind===3)rock(r.x,r.y,r.rx,r.ry,pal,.6,{kind:0,seed:sd,h:r.ry*.85,split:true,cracks:0});
+      else{rock(r.x,r.y,r.rx,r.ry*.9,pal,.62,{kind:0,seed:sd,h:r.ry*.6});rock(r.x+r.rx*.12,r.y-r.ry*.62,r.rx*.58,r.ry*.52,pal===rp?graP:rp,.7,{kind:0,seed:sd+7,h:r.ry*.5,shd:false,speck:true});}}
+    else{const parts=[[r.x-r.rx*.25,r.y-r.ry*.1,r.rx*.72,r.ry*.8,pal,L>1?.5:.6,{kind:2,seed:sd,h:r.ry*1.5}],[r.x+r.rx*.42,r.y+r.ry*.3,r.rx*.6,r.ry*.5,sandP,.68,{kind:1,seed:sd+1,h:r.ry*.4,strata:true}],
+        [r.x-r.rx*.7,r.y+r.ry*.38,r.rx*.38,r.ry*.4,rp,.6,{kind:0,seed:sd+2,h:r.ry*.5}]];
+      if(L>1)parts.push([r.x+r.rx*.15,r.y-r.ry*.45,r.rx*.42,r.ry*.45,basP,.55,{kind:2,seed:sd+3,h:r.ry*2.1,taper:.45}],[r.x+r.rx*.8,r.y-r.ry*.1,r.rx*.3,r.ry*.32,graP,.7,{kind:0,seed:sd+4,h:r.ry*.5,speck:true}]);
+      if(L>2)parts.push([r.x+r.rx*.05,r.y+r.ry*.68,r.rx*.52,r.ry*.32,['#55534e','#7c786f','#a29d92','#c4bfb2','#e0dbcc'].map(PC),.75,{kind:1,seed:sd+5,h:r.ry*.3,strata:true}]);
+      parts.sort((p1,p2)=>p1[1]-p2[1]);for(const q of parts)rock(...q);
       const prng=mulberry((r.x*31+r.y*17)|0),pc=['#a8a090','#c2b8a0','#857a66','#9a8a70'].map(PC);
       for(let k=0;k<(L>1?18:11);k++){const a=prng()*TAU,e=1.02+prng()*.25,x=Math.round(r.x+Math.cos(a)*r.rx*e),y=Math.round(r.y+Math.sin(a)*r.ry*e+1);if(!inb(x,y+1))continue;
         const c=pc[(prng()*4)|0];bg[y*W+x]=c;if(prng()<.5&&inb(x+1,y))bg[y*W+x+1]=c;const sb=bg[(y+1)*W+x];bg[(y+1)*W+x]=P((sb&255)*.7,((sb>>8)&255)*.7,((sb>>16)&255)*.72);}
@@ -410,16 +443,17 @@ const S={rip:40,C:.45,O:.42,F:.8,hunger:.2,waste:0,aer:0,stress:0,mt:30,unl:{},b
 const eco={plants:0,shelter:0,bio:0};
 const ripples=[],drops=[],food=[],leaves=[],rainP=[],puffs=[],toasts=[];
 // ================= seasons =================
-// each season lasts SEASON_DAYS in-game days; the lawn, water, weather and wildlife all follow it
-const SEASON_DAYS=2,SEA_NAME=['SPRING','SUMMER','AUTUMN','WINTER'],SEA_COL=['#ffb0d0','#f8d860','#f0a050','#c8e0f8'];
+// spring and autumn last 20 in-game days, summer and winter 15 (a 70-day year); the lawn, water, weather and wildlife all follow them
+const SEASON_LEN=[20,15,20,15],YEAR_DAYS=70,SEA_NAME=['SPRING','SUMMER','AUTUMN','WINTER'],SEA_COL=['#ffb0d0','#f8d860','#f0a050','#c8e0f8'];
 const SEA_MSG=['Spring is here - blossoms drift down and adult koi may spawn','Summer! Warm days - dragonflies and fireflies love it','Autumn - the leaves are falling, keep your net handy','Winter - snow and ice. The fish slow down and eat less'];
 let season=0,sea=[1,0,0,0],snowAmt=0,seaKey='',bgBase=null;
 const SNN=new Float32Array(W*H);let snnOK=false;
-const seasonOf=d=>Math.floor((d||0)/SEASON_DAYS)%4;
+const seasonOf=d=>{let m=((d||0)%YEAR_DAYS+YEAR_DAYS)%YEAR_DAYS;for(let k=0;k<4;k++){if(m<SEASON_LEN[k])return k;m-=SEASON_LEN[k];}return 3;};
+const seasonDayLeft=d=>{let m=((d||0)%YEAR_DAYS+YEAR_DAYS)%YEAR_DAYS;for(let k=0;k<4;k++){if(m<SEASON_LEN[k])return SEASON_LEN[k]-m;m-=SEASON_LEN[k];}return 1;};
 function ensureSNN(){if(snnOK)return;for(let y=0;y<H;y++)for(let x=0;x<W;x++)SNN[y*W+x]=fbm(x*.21+77,y*.26+31)*.8+hash(x*3+1,y*7+2)*.2;snnOK=true;}
 function seasonSnap(){season=seasonOf(S.day);for(let k=0;k<4;k++)sea[k]=k===season?1:0;snowAmt=season===3?(S.snow??.7):0;seaKey='';}
 function newDay(){S.day=(S.day||0)+1;const ns=seasonOf(S.day);if(ns!==season){season=ns;S.seaSeen=(S.seaSeen||1)|(1<<ns);if(ns===0)S.year=(S.year||1)+1;toast(SEA_MSG[ns],PC(SEA_COL[ns]));sfx('unlock');}}
-function seasonInfo(){const d=(S.day||0)%SEASON_DAYS,left=SEASON_DAYS-d,nx=SEA_NAME[(season+1)%4].toLowerCase();sfx('click');
+function seasonInfo(){const left=seasonDayLeft(S.day),nx=SEA_NAME[(season+1)%4].toLowerCase();sfx('click');
   toast(SEA_NAME[season]+', year '+(S.year||1)+' - '+nx+' comes in '+left+(left>1?' days':' day'),PC(SEA_COL[season]));}
 function updSeason(dt){season=seasonOf(S.day);for(let k=0;k<4;k++)sea[k]+=((k===season?1:0)-sea[k])*Math.min(1,dt/40);
   if(season===3)snowAmt=Math.min(1,snowAmt+dt*(rain>.15?rain/30:1/500));else snowAmt=Math.max(0,snowAmt-dt/(season===0?45:20));S.snow=+snowAmt.toFixed(3);
@@ -480,24 +514,38 @@ function placeAerators(){aerators=[];const cand=[];for(let k=0;k<WI.length;k+=7)
   for(const c of cand){if(aerators.length>=S.aer)break;if(aerators.every(a=>Math.hypot(a.x-c[0],a.y-c[1])>(S.aer>2?55:80))&&!padAt(c[0],c[1],6))aerators.push({x:c[0],y:c[1],t:0});}}
 
 // ================= species tuning =================
-const KOI_T={kohaku:50,kigoi:50,sanke:60,ogon:60,showa:70,asagi:70,tancho:70,doitsu:80};
+const KOI_T={kohaku:50,kigoi:50,bekko:55,soragoi:55,sanke:60,ogon:60,benigoi:65,ochiba:65,showa:70,asagi:70,tancho:70,hiutsuri:75,kiutsuri:75,doitsu:80};
 // breed-only varieties: a matching pair of parents can hatch these (and kujaku needs two bred parents)
-const KOI_HY={goshiki:60,kumonryu:70,platinum:60,chagoi:60,shiro:70,kujaku:75};
-const KOI_ALL={...KOI_T,...KOI_HY},KOI_TYPES=Object.keys(KOI_ALL);
-const KOI_NAME={kohaku:'kohaku',kigoi:'kigoi',sanke:'sanke',ogon:'ogon',showa:'showa',asagi:'asagi',tancho:'tancho',doitsu:'doitsu',goshiki:'goshiki',kumonryu:'kumonryu',platinum:'platinum ogon',chagoi:'chagoi',shiro:'shiro utsuri',kujaku:'kujaku'};
-const CROSS={'asagi+kohaku':'goshiki','doitsu+showa':'kumonryu','kohaku+ogon':'platinum','asagi+kigoi':'chagoi','showa+tancho':'shiro','goshiki+platinum':'kujaku'};
+const KOI_HY={goshiki:60,kumonryu:70,platinum:60,chagoi:60,shiro:70,kujaku:75,goromo:65,shusui:70,matsuba:65,hariwake:65,kikokuryu:75,yamato:75};
+// mythical koi: hatch only from one special pair, and only at the right season, time or weather
+const KOI_MY={ember:60,sunscale:60,lotus:60,jade:60,maple:60,storm:60,frost:60,moonlight:60,shadow:60,ghost:60,aurora:60,starlight:60,prism:60,phoenix:60};
+const MYTH=[{t:'ember',k:'benigoi+ogon',c:{sea:1,day:1},when:'on a summer day'},{t:'sunscale',k:'hariwake+kigoi',c:{sea:1},when:'in summer'},
+  {t:'lotus',k:'goromo+kohaku',c:{sea:0},when:'in spring'},{t:'jade',k:'asagi+shusui',c:{sea:0},when:'in spring'},{t:'maple',k:'chagoi+ochiba',c:{sea:2},when:'in autumn'},
+  {t:'storm',k:'kumonryu+soragoi',c:{rain:1},when:'while it is raining'},{t:'frost',k:'platinum+soragoi',c:{sea:3},when:'in winter'},{t:'moonlight',k:'platinum+shiro',c:{night:1},when:'at night'},
+  {t:'shadow',k:'kikokuryu+kiutsuri',c:{night:1},when:'at night'},{t:'ghost',k:'doitsu+soragoi',c:{sea:2,night:1},when:'on an autumn night'},
+  {t:'aurora',k:'frost+moonlight',c:{sea:3,night:1},when:'on a winter night'},{t:'starlight',k:'kujaku+moonlight',c:{night:1},when:'at night'},
+  {t:'prism',k:'ember+frost',c:{},when:'at any time'},{t:'phoenix',k:'ember+sunscale',c:{sea:1},when:'in summer'}];
+const mythOf=(a,b)=>{const k=[a,b].sort().join('+');return MYTH.find(m=>m.k===k);};
+const condOK=c=>(c.sea==null||season===c.sea)&&(!c.night||nightAmt>.5)&&(!c.day||dayAmt>.5)&&(!c.rain||rain>.3);
+const KOI_ALL={...KOI_T,...KOI_HY,...KOI_MY},KOI_TYPES=Object.keys(KOI_ALL);
+const KOI_NAME={kohaku:'kohaku',kigoi:'kigoi',sanke:'sanke',ogon:'ogon',showa:'showa',asagi:'asagi',tancho:'tancho',doitsu:'doitsu',goshiki:'goshiki',kumonryu:'kumonryu',platinum:'platinum ogon',chagoi:'chagoi',shiro:'shiro utsuri',kujaku:'kujaku',bekko:'bekko',soragoi:'soragoi',benigoi:'benigoi',ochiba:'ochiba',hiutsuri:'hi utsuri',kiutsuri:'ki utsuri',goromo:'goromo',shusui:'shusui',matsuba:'matsuba',hariwake:'hariwake',kikokuryu:'kikokuryu',yamato:'yamato nishiki',ember:'ember',sunscale:'sunscale',lotus:'lotus',jade:'jade',maple:'maple',storm:'storm',frost:'frost',moonlight:'moonlight',shadow:'shadow',ghost:'ghost',aurora:'aurora',starlight:'starlight',prism:'prism',phoenix:'phoenix'};
+const CROSS={'asagi+kohaku':'goshiki','doitsu+showa':'kumonryu','kohaku+ogon':'platinum','asagi+kigoi':'chagoi','showa+tancho':'shiro','goshiki+platinum':'kujaku','asagi+benigoi':'goromo','asagi+doitsu':'shusui','bekko+kigoi':'matsuba','ogon+platinum':'hariwake','kumonryu+platinum':'kikokuryu','platinum+sanke':'yamato'};
 const crossOf=(a,b)=>CROSS[[a,b].sort().join('+')];
 const parentsOf=t=>{const k=Object.keys(CROSS).find(q=>CROSS[q]===t);return k?k.split('+'):null;};
 let nests=[],courting=null;
-function koiCap(){return 8+((S.tier||0)>=3?2:0)+((S.tier||0)>=4?2:0);}
-function koiWorth(t,bf,gr){return Math.round((KOI_HY[t]?140:60)*(bf?1.5:1)*(gr?1.5:1));}
-function breedState(){const ad=koi.filter(k=>!k.leaving&&k.g>=2);if(courting||nests.length)return 'SPAWNING';if(season>1)return 'IN SPRING+SUMMER';if(ad.length<2)return 'NEED 2 ADULT KOI';if(health<55)return 'NEEDS HEALTH 55';if(koiCount()>=koiCap())return 'POND IS FULL';return 'READY';}
-function breedResult(a,b){const hy=crossOf(a.type,b.type),type=hy&&Math.random()<.45?hy:(Math.random()<.5?a.type:b.type);
-  return {type,bf:(a.bf||b.bf)?Math.random()<.4:Math.random()<.06,gr:(a.gr||b.gr)?Math.random()<.35:Math.random()<.08};}
+function koiCap(){if(CH.nocap)return 99;return 8+((S.tier||0)>=3?2:0)+((S.tier||0)>=4?2:0);}
+function koiWorth(t,bf,gr){return Math.round((KOI_MY[t]?400:KOI_HY[t]?140:60)*(bf?1.5:1)*(gr?1.5:1));}
+function breedState(){const ad=koi.filter(k=>!k.leaving&&k.g>=2);if(courting||nests.length)return 'SPAWNING';if(season>1&&!mythPairs(ad).length)return 'IN SPRING+SUMMER';if(ad.length<2)return 'NEED 2 ADULT KOI';if(health<55)return 'NEEDS HEALTH 55';if(koiCount()>=koiCap())return 'POND IS FULL';return 'READY';}
+function mythPairs(ad){const out=[];for(let i=0;i<ad.length;i++)for(let j=i+1;j<ad.length;j++){const m=mythOf(ad[i].type,ad[j].type);if(m&&(season<=1||m.c.sea===season))out.push([ad[i],ad[j]]);}return out;}
+function breedResult(a,b){const m=mythOf(a.type,b.type);let type;
+  if(m&&condOK(m.c)&&Math.random()<.35)type=m.t;else{const hy=crossOf(a.type,b.type);type=hy&&Math.random()<.45?hy:(Math.random()<.5?a.type:b.type);}
+  if(season>1&&!(m&&type===m.t))type=Math.random()<.5?a.type:b.type;
+  return {type,bf:type==='phoenix'||((a.bf||b.bf)?Math.random()<.4:Math.random()<.06),gr:(a.gr||b.gr)?Math.random()<.35:Math.random()<.08};}
 function hatchKoi(n){if(koiCount()>=koiCap()){toast('The koi eggs washed away - the pond is full',PC('#f08a6a'));return;}
   const q=n.kid,k=new Koi(q.type,true,0,q.bf);k.gr=!!q.gr;k.bred=true;k.x=n.x;k.y=n.y;k.paid=koiWorth(q.type,q.bf,q.gr);koi.push(k);splashAt(n.x,n.y,10,.7);ripple(n.x,n.y,12,1.2,14);
   S.bred=(S.bred||0)+1;goalAdd('hatch',1);const nm=KOI_NAME[q.type],fresh=!(S.seen&&S.seen['koi_'+q.type]);discover('koi_'+q.type,true);if(q.bf)discover('koi_butterfly',true);if(q.gr)discover('koi_ginrin',true);
-  if(fresh){S.rip+=30;S.newJ=1;sfx('unlock');for(let j=0;j<16;j++)sparkles.push({x:n.x+rand(-10,10),y:n.y+rand(-8,6),vy:rand(-14,-6),m:0,t:rand(.8,1.5)});toast('New variety! A '+nm+' koi hatched - +30 ripples',PC('#f8d860'));}
+  const myth=!!KOI_MY[q.type];if(fresh){const rw=myth?80:30;S.rip+=rw;S.newJ=1;sfx('unlock');for(let j=0;j<(myth?30:16);j++)sparkles.push({x:n.x+rand(-10,10),y:n.y+rand(-8,6),vy:rand(-14,-6),m:0,t:rand(.8,1.5)});toast((myth?'A MYTHICAL '+nm+' koi hatched!':'New variety! A '+nm+' koi hatched')+' - +'+rw+' ripples',PC('#f8d860'));}
+  else if(myth)toast('A mythical '+nm+' koi fry hatched!',PC('#f8d860'));
   else toast('A '+(q.gr?'sparkling gin-rin ':'')+(q.bf?'butterfly ':'')+nm+' koi fry hatched!',PC(q.gr||q.bf?'#f8d860':'#ffb0d0'));}
 function updBreed(dt){
   for(let i=nests.length-1;i>=0;i--){const n=nests[i];n.t-=dt;if(Math.random()<dt*.5)ripple(n.x+rand(-3,3),n.y+rand(-2,2),2.5,.6,6);if(n.t<=0){nests.splice(i,1);hatchKoi(n);}}
@@ -510,7 +558,7 @@ function updBreed(dt){
   if(breedState()!=='READY'){S.breedT=Math.max(S.breedT??0,40);return;}
   S.breedT=(S.breedT??90)-dt;if(S.breedT>0)return;S.breedT=rand(110,200);
   const ad=koi.filter(k=>!k.leaving&&k.g>=2),pairs=[];for(let i=0;i<ad.length;i++)for(let j=i+1;j<ad.length;j++)pairs.push([ad[i],ad[j]]);
-  const hy=pairs.filter(([a,b])=>crossOf(a.type,b.type)),pr=hy.length&&Math.random()<.7?pick(hy):pick(pairs);
+  const mp=pairs.filter(([a,b])=>{const m=mythOf(a.type,b.type);return m&&condOK(m.c);}),hy=pairs.filter(([a,b])=>crossOf(a.type,b.type)),pool=season>1?mythPairs(ad):pairs,pr=season>1?pick(pool):mp.length&&Math.random()<.75?pick(mp):hy.length&&Math.random()<.7?pick(hy):pick(pairs);
   courting={p:pr,t:10,e:0};pr[0].court=pr[1];pr[1].court=pr[0];toast('Two koi are courting...',PC('#ffb0d0'));}
 function drawNests(){for(const n of nests){const rng=mulberry(n.seed),a=Math.min(1,n.t/6)*.6+.25;
   for(let k=0;k<14;k++){const ang=rng()*TAU,r=Math.sqrt(rng())*4.2,x=n.x+Math.cos(ang)*r,y=n.y+Math.sin(ang)*r*.7,w=Math.sin(T*2+k)*.15;
@@ -541,18 +589,56 @@ class Koi{
     else if(type==='chagoi'){this.base=C('#9a6a42');this.fin=C('#c49a6a');this.net=C('#6a4428');}
     else if(type==='shiro'){this.base=KC.B;this.fin=C('#e8e4dc');sp(KC.W,3,3,5.5,.7);}
     else if(type==='kujaku'){this.base=C('#e8ecee');this.fin=C('#fff0d8');sp(C('#f08a30'),3,2.5,5);this.net=C('#a08050');this.shim=1;}
+    else if(type==='bekko'){sp(KC.B,5,1.2,2.4,.7,.2,.85);}
+    else if(type==='soragoi'){this.base=C('#8c949c');this.fin=C('#b8bec4');this.net=C('#6c747c');}
+    else if(type==='benigoi'){this.base=C('#c8381e');this.fin=C('#e88060');}
+    else if(type==='ochiba'){this.base=C('#8a98a8');this.fin=C('#c8b8a0');sp(C('#b07a3a'),3,3,5.5,.6);this.net=C('#6a7888');}
+    else if(type==='hiutsuri'){this.base=KC.B;this.fin=C('#3a3030');sp(KC.R,3,3,5.5,.7);}
+    else if(type==='kiutsuri'){this.base=KC.B;this.fin=C('#3a3628');sp(KC.Y,3,3,5.5,.7);}
+    else if(type==='goromo'){sp(KC.R,3,2.5,5.5);this.netSpot=C('#4a3a6a');}
+    else if(type==='shusui'){this.base=C('#8aa8c8');this.fin=C('#e0a080');this.sides=KC.R;for(let k=0;k<8;k++)this.spots.push({u:.1+k*.09,v:Math.random()<.5?-.05:.05,r:.9,c:C('#34506e'),k:0});}
+    else if(type==='matsuba'){this.base=KC.G;this.fin=C('#ffe7a0');this.net=C('#2a241c');this.shim=1;}
+    else if(type==='hariwake'){this.base=C('#e6eaee');this.fin=C('#f4f6fa');sp(KC.G,3,3,5.5,.6);this.shim=1;}
+    else if(type==='kikokuryu'){this.base=C('#e8ecf0');this.fin=C('#d8dce4');sp(KC.B,3,3,5.5,.75);for(let k=0;k<8;k++)this.spots.push({u:.1+k*.09,v:Math.random()<.5?-.05:.05,r:.9,c:KC.B,k:0});this.shim=1;}
+    else if(type==='yamato'){this.base=C('#eef0f2');this.fin=C('#fff0d8');sp(C('#f0a040'),2,3.5,5.5);sp(KC.B,3,1.4,2.2,.8,.25,.85);this.shim=1;}
+    else if(type==='ember'){this.base=C('#f05a1e');this.fin=C('#ffb040');sp(C('#ffd060'),3,1.6,3);this.fx='ember';this.eye=[255,220,120];}
+    else if(type==='sunscale'){this.base=C('#ffd23a');this.fin=C('#fff0a0');this.shim=1;this.fx='sun';}
+    else if(type==='lotus'){this.fin=C('#ffd0e0');for(let k=0;k<6;k++)this.spots.push({u:.08+k*.15,v:k%2?.4:-.4,r:3,c:C('#f2a6c4'),k:k});this.fx='lotus';}
+    else if(type==='jade'){this.base=C('#3aa878');this.fin=C('#8ee0b8');this.net=C('#2a7a58');this.fx='jade';this.alpha=.85;}
+    else if(type==='maple'){this.base=C('#e08a2a');this.fin=C('#f0b060');sp(C('#b8401e'),3,2.5,4.5);this.fx='maple';}
+    else if(type==='storm'){this.base=C('#4a5060');this.fin=C('#8890a0');sp(C('#2a2e38'),3,2.5,5);this.fx='storm';this.eye=[200,230,255];}
+    else if(type==='frost'){this.base=C('#d8f0ff');this.fin=C('#f0fbff');sp(C('#a8d8f0'),3,2,4);this.fx='frost';this.alpha=.75;}
+    else if(type==='moonlight'){this.base=C('#d8d0f0');this.fin=C('#f0ecff');this.shim=1;this.fx='moon';}
+    else if(type==='shadow'){this.base=C('#1a1424');this.fin=C('#3a2850');sp(C('#3a2a5a'),3,2.5,4.5);this.fx='shadow';this.eye=[190,120,255];}
+    else if(type==='ghost'){this.base=C('#e8f0f0');this.fin=C('#f8ffff');this.fx='ghost';this.alpha=.42;}
+    else if(type==='aurora'){this.base=C('#2ac0a0');this.fin=C('#c8b8ff');this.fx='aurora';}
+    else if(type==='starlight'){this.base=C('#1c2448');this.fin=C('#4a5a9a');this.fx='star';this.eye=[255,255,220];}
+    else if(type==='prism'){this.fx='prism';}
+    else if(type==='phoenix'){this.base=C('#e8401a');this.fin=C('#ffb030');this.fx='phoenix';this.bf=true;this.eye=[255,230,140];}
     else if(type==='doitsu'){sp(KC.R,(rand(2,4))|0,3,5);for(let k=0;k<8;k++)this.spots.push({u:.1+k*.09,v:Math.random()<.5?-.05:.05,r:.9,c:KC.B,k:0});}
     if(spawn){splashAt(this.x,this.y,14,1);ripple(this.x,this.y,16,1.5,20);this.burst=.6;}
   }
   pat(u,v){let c=this.base;
-    if(this.type==='asagi'&&Math.abs(v)>.55&&u>.1&&u<.85)c=KC.R;
+    if((this.type==='asagi'||this.sides)&&Math.abs(v)>.55&&u>.1&&u<.85)c=this.sides||KC.R;
     for(const s of this.spots){const du=(u-s.u)*this.L,dv=(v-s.v)*this.Wd,r=s.r*(1+.22*Math.sin(Math.atan2(dv,du)*3+s.k));if(du*du+dv*dv<r*r)c=s.c;}
     if(this.net&&u>.12&&u<.9&&c===this.base){const row=u*26,col=v*3.2+(Math.floor(row)%2)*.5,fr=row-Math.floor(row),fc=col-Math.floor(col);if(fr<.18||fc<.08||fc>.92)c=[lerp(c[0],this.net[0],.6),lerp(c[1],this.net[1],.6),lerp(c[2],this.net[2],.6)];}
     if(this.type==='ogon'&&Math.abs(v)<.45&&Math.sin(u*7-T*1.6)>.8)c=KC.GH;
-    if(this.shim&&Math.abs(v)<.45&&Math.sin(u*7-T*1.6)>.8&&c===this.base)c=[255,255,255];return c;}
+    if(this.netSpot&&c!==this.base&&u>.12&&u<.9){const row=u*26,col=v*3.2+(Math.floor(row)%2)*.5,fr=row-Math.floor(row),fc=col-Math.floor(col);if(fr<.2||fc<.1||fc>.9)c=[lerp(c[0],this.netSpot[0],.65),lerp(c[1],this.netSpot[1],.65),lerp(c[2],this.netSpot[2],.65)];}
+    if(this.shim&&Math.abs(v)<.45&&Math.sin(u*7-T*1.6)>.8&&c===this.base)c=[255,255,255];
+    if(this.fx)c=this.fxc(c,u,v);return c;}
+  fxc(c,u,v){const fx=this.fx;
+    if(fx==='ember'||fx==='phoenix'){if(fx==='phoenix')c=[lerp(232,255,u),lerp(64,200,u),lerp(26,60,u)];const f=Math.sin(u*22-T*9+v*4);if(f>.55)c=[lerp(c[0],255,.6),lerp(c[1],214,.6),lerp(c[2],96,.6)];return c;}
+    if(fx==='frost'||fx==='sun'){if(hash((u*34)|0,((v+1)*4)|0)>.8&&Math.sin(T*3+u*50+v*7)>.6)return [255,255,255];return c;}
+    if(fx==='star'){if(hash((u*40)|0,((v+1)*5)|0)>.86&&Math.sin(T*2.2+u*60+v*9)>.2)return [255,255,225];return c;}
+    if(fx==='aurora'){const q=Math.sin(u*7+T*1.2+v*2)*.5+.5,A=[42,192,160],B=[120,230,120],V=[150,100,230];return q<.5?[lerp(A[0],B[0],q*2),lerp(A[1],B[1],q*2),lerp(A[2],B[2],q*2)]:[lerp(B[0],V[0],q*2-1),lerp(B[1],V[1],q*2-1),lerp(B[2],V[2],q*2-1)];}
+    if(fx==='prism'){const h=((u*300+T*80)%360)/60,x=1-Math.abs(h%2-1),k=[[1,x,0],[x,1,0],[0,1,x],[0,x,1],[x,0,1],[1,0,x]][Math.floor(h)%6];return [90+k[0]*165,90+k[1]*165,90+k[2]*165];}
+    if(fx==='storm'&&this.flash>0&&Math.abs(v-.35*Math.sin(u*14+this.ph))<.14)return [230,240,255];
+    return c;}
   update(dt){
     if(this.leaving>0){this.leaving+=dt/3.5;}
-    if(this.g<2&&!this.leaving){const hf=clamp((health-30)/50,0,1),fed=S.hunger<.5?1:.3,rate=(this.g<1?.0028:.0014)*(.4+.6*hf)*fed,b0=Math.floor(this.g);this.g=Math.min(2,this.g+dt*rate);
+    if(this.fx&&!this.leaving){if(Math.random()<dt*.9){const m=this.spine()[(Math.random()*6)|0];sparkles.push({x:m[0]+rand(-3,3),y:m[1]+rand(-3,3),vy:-rand(3,8),t:rand(.5,1),m:0});}
+      if(this.fx==='storm'){this.ft=(this.ft??2)-dt;if(this.ft<0){this.ft=rand(2,5);this.flash=.18;}this.flash=Math.max(0,(this.flash||0)-dt);}}
+    if(this.g<2&&!this.leaving){const hf=clamp((health-30)/50,0,1),fed=S.hunger<.5?1:.3,rate=(this.g<1?.0028:.0014)*(.4+.6*hf)*fed*CH.grow,b0=Math.floor(this.g);this.g=Math.min(2,this.g+dt*rate);
       if(Math.floor(this.g)>b0){goalAdd('grow',1);toast(this.g>=2?'Your '+this.type+' koi is now a full-grown adult!':'Your '+this.type+' koi grew into a juvenile',PC('#a8e070'));ripple(this.x,this.y,10,1.1,12);}}
     const gs=this.gs();
     this.wt-=dt;if(this.wt<0){this.wt=rand(1.5,4.5);this.want+=rand(-1.3,1.3);this.cruise=rand(8,15)*(1-murk*.3)*(.8+.2*gs)*(season===3?.55:1);}
@@ -568,22 +654,28 @@ class Koi{
     const diff=angDiff(Math.atan2(ty,tx),this.a),tav=clamp(diff*2.2,-2.1,2.1);
     this.av+=(tav-this.av)*Math.min(1,dt*4);this.a+=this.av*dt;if(this.happy>0){this.a+=Math.sin(T*15)*dt*2.4;this.ph+=dt*9;}
     if(this.burst>0){this.burst-=dt;ts=58;}
-    this.v+=(ts-this.v)*Math.min(1,dt*(this.burst>0?6:1.5));
+    // koi swim in bouts: a few strong tail beats, then a coast with the tail almost still
+    const effort=this.burst>0||best||(this.cur&&this.cur.t>0)||this.v<ts*.6;this.gt=(this.gt??rand(1,2))-dt;
+    if(this.gt<0){this.glide=!this.glide&&!effort&&Math.random()<.75;this.gt=this.glide?rand(.8,2.2):rand(1.2,3);}
+    if(effort)this.glide=false;
+    if(this.glide)this.v+=(ts*.45-this.v)*Math.min(1,dt*.45);
+    else this.v+=(ts-this.v)*Math.min(1,dt*(this.burst>0?6:1.5));
+    const ampT=this.glide?.35:clamp(.75+this.v*.035+Math.abs(this.av)*.25,.75,2.4);{const a0=this.amp??1;this.amp=a0+(ampT-a0)*Math.min(1,dt*3);}
     const nx=this.x+Math.cos(this.a)*this.v*dt,ny=this.y+Math.sin(this.a)*this.v*dt;
     if(distAt(nx,ny)>3.5){this.x=nx;this.y=ny;}else{this.av=2.4;this.v*=.6;}
-    this.ph+=dt*(4+this.v*.2);
+    this.ph+=dt*(this.glide?1.4:3.2+this.v*.3);this.fp=(this.fp||0)+dt*(this.v<6?6:this.glide?1.5:2.5);
     if(!this.leaving)for(let k=food.length-1;k>=0;k--){const f=food[k];if((f.x-this.x)**2+(f.y-this.y)**2<5+9*gs){food.splice(k,1);eat(.045*(.4+.6*gs));ripple(f.x,f.y,6,1.2,18);if(Math.random()<.15)this.splash();else splashAt(f.x,f.y,3,.5);}}
     this.st-=dt;if(this.st<0){this.st=rand(25,75)*(1+murk);this.splash();}
   }
   splash(){this.burst=.5;sfx('splash',.3);splashAt(this.x,this.y,16,1);ripple(this.x,this.y,16,1.5,22);ripple(this.x,this.y,9,1,12);}
   gs(){return lerp(.45,1,clamp(this.g/2,0,1));}
   prof(){const yf=clamp(1-this.g/1.5,0,1);return KPROF.map((r,i)=>i<3?r*(1+.18*yf):r);}
-  spine(){const S2=this.s*this.gs(),n=KPROF.length,seg=2.6*S2,pts=[];let x=this.x,y=this.y;const amp=.28+Math.min(.28,this.v*.006);
-    for(let i=0;i<n;i++){const a=this.a-this.av*.1*i+Math.sin(this.ph-i*.75)*amp*(i/(n-1));pts.push([x,y,a]);x-=Math.cos(a)*seg;y-=Math.sin(a)*seg;}
-    return pts;}
+  spine(){const S2=this.s*this.gs(),n=KPROF.length,seg=2.6*S2;
+    if(this._sf===T&&this._sx===this.x&&this._sy===this.y&&this._sp)return this._sp;const J=ropeJoints(this,n,seg,.32);this._sf=T;this._sx=this.x;this._sy=this.y;
+    return this._sp=waveSpine(J,this.a,this.ph,(this.amp??1)*S2,.62,-.18);}
   drawShadow(){const sp=this.spine(),pr=this.prof(),S2=this.s*this.gs(),f=.84+this.leaving*.16;for(let i=0;i<sp.length;i++){const [x,y]=sp[i],R=pr[i]*S2*1.05;ell(x+2.5*S2,y+3.2*S2,R,R,(j)=>{if(mask[j]===2)mulI(j,f);});}}
   draw(){const sp=this.spine(),pr=this.prof(),n=sp.length,g=this.g,gn=clamp(g/2,0,1),S2=this.s*this.gs(),seg=2.6*S2,fin=this.fin,young=clamp(1-g,0,1);
-    const t=Math.min(.97,fishT+.12*young+this.leaving*.65),fa=(g<1?.32:.46)*(1-this.leaving*.8),grow=lerp(.5,1.25,gn);
+    const t=Math.min(.97,fishT*(this.fx?.45:1)+.12*young+this.leaving*.65),fa=(g<1?.32:.46)*(1-this.leaving*.8),grow=lerp(.5,1.25,gn);
     const fc=[lerp(fin[0],WATER_TINT[0],t),lerp(fin[1],WATER_TINT[1],t),lerp(fin[2],WATER_TINT[2],t)];
     const [ex,ey,ea]=sp[n-1],[p2x,p2y,a2]=sp[2];
     if(this.bf){
@@ -596,8 +688,8 @@ class Koi{
       // refined classic: forked tail with rays and rounded paddle pectorals
       const tl=6.5*S2,fl=Math.sin(this.ph-8)*.35,ta=fa*1.35;
       for(const sd of [-1,1])tri(ex,ey,ex-Math.cos(ea+sd*.75+fl)*tl,ey-Math.sin(ea+sd*.75+fl)*tl,ex-Math.cos(ea+fl)*tl*.55,ey-Math.sin(ea+fl)*tl*.55,(j)=>{const x=j%W,y=(j/W)|0;mixI(j,...((x+y)%3===0?fc.map(q=>q*.86):fc),ta);});
-      const nx=-Math.sin(a2),ny=Math.cos(a2),dx=Math.cos(a2),dy=Math.sin(a2),flap=Math.sin(this.ph*.8)*.4,R=pr[2]*S2;
-      for(const sd of [-1,1]){const cx=p2x+nx*sd*(R+1.8*S2)-dx*(1.6+flap)*S2,cy=p2y+ny*sd*(R+1.8*S2)-dy*(1.6+flap)*S2;ell(cx,cy,2.2*S2,1.4*S2,(j)=>mixI(j,fc[0],fc[1],fc[2],ta));}
+      const nx=-Math.sin(a2),ny=Math.cos(a2),dx=Math.cos(a2),dy=Math.sin(a2),tuck=this.burst>0?.45:1,R=pr[2]*S2;
+      for(const sd of [-1,1]){const flap=Math.sin((this.fp||0)+(sd>0?0:.9))*(this.v<6?.8:.35),cx=p2x+nx*sd*(R+(1.8+flap*.5)*S2*tuck)-dx*(1.6+flap+(1-tuck)*2)*S2,cy=p2y+ny*sd*(R+(1.8+flap*.5)*S2*tuck)-dy*(1.6+flap+(1-tuck)*2)*S2;ell(cx,cy,2.2*S2,1.4*S2,(j)=>mixI(j,fc[0],fc[1],fc[2],ta));}
     }
     // refined classic body
     const fade=(1-Math.pow(gn,.8))*.85,pale=.35*young,base=this.base;
@@ -609,7 +701,7 @@ class Koi{
         let f=1;if(this.gr&&g>=1&&rr<.82&&u>.1&&u<.88&&hash((u*30)|0,((v+1)*3)|0)>.6&&Math.sin(T*2.6+u*40+v*9)>.5)f=1.42;if((-ddx*.7-ddy*.7)/R>.35)f*=1.08;if(Math.abs(v)<.16&&u<.85)f*=1.07;if(g>=1.6&&rr<.8&&u>.12&&((x+y*2)%4===0))f*=1.05;
         const r=Math.min(255,c[0]*f),gg=Math.min(255,c[1]*f),b=Math.min(255,c[2]*f);
         const cr=r+(WATER_TINT[0]-r)*t,cg=gg+(WATER_TINT[1]-gg)*t,cb=b+(WATER_TINT[2]-b)*t;
-        if(rr>.74&&i<n-1&&i>0)mixI(j,cr,cg,cb,rr>.88?.4:.7);else fb[j]=P(cr,cg,cb);});}
+        if(this.alpha)mixI(j,cr,cg,cb,this.alpha*(rr>.74?.7:1));else if(rr>.74&&i<n-1&&i>0)mixI(j,cr,cg,cb,rr>.88?.4:.7);else fb[j]=P(cr,cg,cb);});}
     // dorsal streamer
     if(g>=1&&this.bf)for(let i=2;i<n-2;i++){const [px,py]=sp[i];mix(px+Math.sin(this.ph-i)*.4,py,fc,.35*(1-this.leaving));}
     // mouth, barbels, eyes
@@ -617,10 +709,21 @@ class Koi{
     mix(hx+hc*R0*.9,hy+hs*R0*.9,[120,70,60],.6*vis);
     if(g>=1)for(const sd of [-1,1])mix(hx+hc*R0*1.15-hs*sd*1.2,hy+hs*R0*1.15+hc*sd*1.2,[200,190,170],.55*vis);
     for(const sd of [-1,1]){const exx=hx+hc*R0*.25-hs*sd*R0*.62,eyy=hy+hs*R0*.25+hc*sd*R0*.62;
-      if(g<.8){ell(exx,eyy,.95,.95,(j)=>mixI(j,20,16,20,.9*vis));mix(exx-.5,eyy-.6,[255,255,255],.8*vis);}else mix(exx,eyy,[24,20,22],.85*vis);}
+      if(g<.8){ell(exx,eyy,.95,.95,(j)=>mixI(j,20,16,20,.9*vis));mix(exx-.5,eyy-.6,[255,255,255],.8*vis);}else mix(exx,eyy,this.eye||[24,20,22],.85*vis);}
   }
 }
 const KPROF=[2.5,3.5,4.0,4.1,3.8,3.3,2.7,2.1,1.6,1.2,.8];
+function ropeJoints(o,n,seg,maxB){let J=o.J;const ha=o.a;
+  if(!J||J.length!==n||Math.hypot(J[0][0]-o.x,J[0][1]-o.y)>seg*6){J=o.J=[];for(let i=0;i<n;i++)J.push([o.x-Math.cos(ha)*seg*i,o.y-Math.sin(ha)*seg*i]);return J;}
+  J[0][0]=o.x;J[0][1]=o.y;let pa=ha;
+  for(let i=1;i<n;i++){const p=J[i-1],q=J[i];let a=Math.atan2(p[1]-q[1],p[0]-q[0]);const d=angDiff(a,pa);if(d>maxB)a=pa+maxB;else if(d<-maxB)a=pa-maxB;
+    q[0]=p[0]-Math.cos(a)*seg;q[1]=p[1]-Math.sin(a)*seg;pa=a;}
+  return J;}
+// travelling wave on top of the rope: small at the head, growing toward the tail
+function waveSpine(J,ha,ph,amp,k,headYaw){const n=J.length,pts=[];
+  for(let i=0;i<n;i++){const q=J[i],a0=i===0?ha:Math.atan2(J[i-1][1]-q[1],J[i-1][0]-q[0]),u=i/(n-1),w=Math.pow(u,1.5)+(i===0?headYaw:0)*(1-u);
+    const off=Math.sin(ph-i*k)*amp*w,da=Math.cos(ph-i*k)*amp*(Math.pow(u,1.5)*.55+.05);pts.push([q[0]-Math.sin(a0)*off,q[1]+Math.cos(a0)*off,a0+da]);}
+  return pts;}
 let koi=[];
 
 // ================= minnows =================
@@ -631,43 +734,119 @@ function addMinnow(){minnows.push({x:school.x+rand(-8,8),y:school.y+rand(-6,6),v
 const school2={x:CX,y:CY,t:0,tx:CX,ty:CY};let minnows2=[],school2Told=0;
 function addMinnow2(){minnows2.push({x:school2.x+rand(-8,8),y:school2.y+rand(-6,6),vx:0,vy:0,ox:rand(-10,10),oy:rand(-7,7),gl:0});}
 function updMinnows(dt){
-  if(gameState==='play'){if(health>=90&&!minnows2.length){const p=randWater(24);school2.x=school2.tx=p[0];school2.y=school2.ty=p[1];for(let k=0;k<10;k++)addMinnow2();ripple(p[0],p[1],14,1.2,16);toast('Pond health 90! A second school of minnows swam in',PC('#a8e0f0'));}
-    else if(health<85&&minnows2.length&&Math.random()<dt*.6){minnows2.pop();if(!minnows2.length)toast('The second minnow school swam away',PC('#f08a6a'));}}
+  if(gameState==='play'){if(health>=90&&!minnows2.length){const p=randWater(24);school2.pods=null;school2.x=school2.tx=p[0];school2.y=school2.ty=p[1];for(let k=0;k<10;k++)addMinnow2();ripple(p[0],p[1],14,1.2,16);toast('Pond health 90! A second school of minnows swam in',PC('#a8e0f0'));}
+    else if(health<85&&minnows2.length&&!CH.lock.min&&Math.random()<dt*.6){minnows2.pop();if(!minnows2.length)toast('The second minnow school swam away',PC('#f08a6a'));}}
   updSchool(school,minnows,dt);if(minnows2.length)updSchool(school2,minnows2,dt);}
+// minnows: a loose school that splits into little groups, lets a few fish wander off, and pulls back together.
+// each group (pod) has its own leader point that curves around the pond; fish follow their pod with simple flocking.
 function updSchool(school,minnows,dt){
-  school.t-=dt;if(school.t<0){school.t=rand(7,14);const p=randWater(20);school.tx=p[0];school.ty=p[1];}
-  let tx=school.tx,ty=school.ty;
-  const near=food.find(f=>Math.hypot(f.x-school.x,f.y-school.y)<60);if(near){tx=near.x;ty=near.y;}
-  const d=Math.hypot(tx-school.x,ty-school.y);if(d>1){school.x+=(tx-school.x)/d*Math.min(d,14*dt);school.y+=(ty-school.y)/d*Math.min(d,14*dt);}
-  for(const m of minnows){let ax=(school.x+m.ox-m.x)*1.4,ay=(school.y+m.oy-m.y)*1.4,max=24;if(m.sc>0){m.sc-=dt;max=62;ax*=.1;ay*=.1;}
-    for(const o of minnows){if(o===m)continue;const dx=m.x-o.x,dy=m.y-o.y,dd=dx*dx+dy*dy;if(dd<16&&dd>.01){ax+=dx/dd*30;ay+=dy/dd*30;}}
-    for(const k of koi){const dx=m.x-k.x,dy=m.y-k.y,dd=Math.hypot(dx,dy);if(dd<18){ax+=dx/dd*160;ay+=dy/dd*160;max=48;}}
-    if(distAt(m.x,m.y)<9){const g=grad(m.x,m.y);ax+=g[0]*20;ay+=g[1]*20;}
-    m.vx+=ax*dt;m.vy+=ay*dt;const sp=Math.hypot(m.vx,m.vy);if(sp>max){m.vx*=max/sp;m.vy*=max/sp;}
+  if(!school.pods){school.pods=[{x:school.x,y:school.y,a:rand(0,TAU),v:9,tx:school.x,ty:school.y,t:0,mill:0}];school.splitT=rand(10,20);}
+  const P=school.pods,main=P[0];
+  for(let i=0;i<P.length;i++){const p=P[i];p.t-=dt;p.mill-=dt;
+    if(i>0&&p.merge){p.tx=main.x;p.ty=main.y;}
+    else if(p.t<0){p.t=rand(5,12);if(Math.random()<.3)p.mill=rand(3,8);else{const q=randWater(20);p.tx=q[0];p.ty=q[1];}}
+    const nf=food.find(f=>Math.hypot(f.x-p.x,f.y-p.y)<60);if(nf){p.tx=nf.x;p.ty=nf.y;p.mill=0;}
+    const dx=p.tx-p.x,dy=p.ty-p.y,d=Math.hypot(dx,dy);
+    p.a+=clamp(angDiff(Math.atan2(dy,dx),p.a),-1.1*dt,1.1*dt)+Math.sin(T*.8+i*2.3)*.5*dt;
+    if(distAt(p.x+Math.cos(p.a)*14,p.y+Math.sin(p.a)*14)<14){const g=grad(p.x,p.y);p.a+=clamp(angDiff(Math.atan2(g[1],g[0]),p.a),-2.5*dt,2.5*dt);}
+    const want=p.mill>0?2.5:p.merge?15:d<10?5:clamp(8+d*.04,8,14)+(nf?6:0);p.v+=(want-p.v)*Math.min(1,dt*1.5);
+    const nx=p.x+Math.cos(p.a)*p.v*dt,ny=p.y+Math.sin(p.a)*p.v*dt;if(distAt(nx,ny)>6){p.x=nx;p.y=ny;}else p.a+=PI*dt;}
+  school.x=main.x;school.y=main.y;
+  // now and then a part of the school peels off as its own little group
+  school.splitT-=dt;
+  if(school.splitT<0){school.splitT=rand(14,30);const mine=minnows.filter(m=>(m.pod||main)===main&&!(m.st>0));
+    if(P.length<3&&mine.length>=8){const dir=rand(0,TAU),cx=Math.cos(dir),cy=Math.sin(dir);mine.sort((u,v)=>(v.x*cx+v.y*cy)-(u.x*cx+u.y*cy));
+      const n=Math.max(3,Math.round(mine.length*rand(.25,.5))),q=randWater(20),np={x:main.x+cx*6,y:main.y+cy*6,a:dir,v:12,tx:q[0],ty:q[1],t:rand(6,10),mill:0,life:rand(10,24),merge:0};
+      P.push(np);for(let k=0;k<n;k++)mine[k].pod=np;}}
+  for(let i=P.length-1;i>0;i--){const p=P[i];p.life-=dt;if(p.life<0)p.merge=1;
+    if(p.merge&&Math.hypot(p.x-main.x,p.y-main.y)<14){for(const m of minnows)if(m.pod===p)m.pod=main;P.splice(i,1);}}
+  // per fish: follow its pod (or wander off alone for a bit), flock with nearby pod mates
+  const live=minnows.length;
+  for(const m of minnows){if(!m.pod||!P.includes(m.pod))m.pod=main;if(m.sp===undefined){m.sp=rand(.85,1.15);m.wa=rand(0,TAU);m.st=0;}
+    const p=m.pod;m.wa+=rand(-4,4)*dt;
+    if(m.st>0)m.st-=dt;
+    else if(live>5&&Math.random()<dt*.007){const a=rand(0,TAU),r=rand(25,55),q=[m.x+Math.cos(a)*r,m.y+Math.sin(a)*r];if(distAt(q[0],q[1])>8){m.st=rand(4,10);m.wx=q[0];m.wy=q[1];}}
+    let ax=0,ay=0,max=20*m.sp,cx=0,cy=0,vx=0,vy=0,n=0;
+    for(const o of minnows){if(o===m)continue;const dx=m.x-o.x,dy=m.y-o.y,dd=dx*dx+dy*dy;
+      if(dd<12&&dd>.01){ax+=dx/dd*26;ay+=dy/dd*26;}
+      if(o.pod===p&&dd<144&&!(o.st>0)){cx+=o.x;cy+=o.y;vx+=o.vx;vy+=o.vy;n++;}}
+    if(m.st>0){ax+=(m.wx-m.x)*.8;ay+=(m.wy-m.y)*.8;max=12*m.sp;}
+    else{const pull=p.mill>0?.35:.75,tight=p.mill>0?.25:.6;ax+=(p.x-m.x)*pull;ay+=(p.y-m.y)*pull;
+      if(n){ax+=(cx/n-m.x)*tight+(vx/n-m.vx)*1.1;ay+=(cy/n-m.y)*tight+(vy/n-m.vy)*1.1;}
+      const far=Math.hypot(p.x-m.x,p.y-m.y);if(far>30){max=30*m.sp;}}
+    ax+=Math.cos(m.wa)*(p.mill>0||m.st>0?14:7);ay+=Math.sin(m.wa)*(p.mill>0||m.st>0?14:7);
+    if(m.sc>0){m.sc-=dt;max=62;ax*=.15;ay*=.15;}
+    for(const k of koi){const dx=m.x-k.x,dy=m.y-k.y,dd=Math.hypot(dx,dy);if(dd<18){ax+=dx/dd*160;ay+=dy/dd*160;max=48;m.st=0;}}
+    if(distAt(m.x,m.y)<9){const g=grad(m.x,m.y);ax+=g[0]*22;ay+=g[1]*22;}
+    m.vx+=ax*dt;m.vy+=ay*dt;const sp=Math.hypot(m.vx,m.vy);if(sp>max){const f=Math.max(max/sp,1-dt*4);m.vx*=f;m.vy*=f;}
+    m.vx*=1-dt*.4;m.vy*=1-dt*.4;
     const nx=m.x+m.vx*dt,ny=m.y+m.vy*dt;if(distAt(nx,ny)>2){m.x=nx;m.y=ny;}else{m.vx*=-.5;m.vy*=-.5;}
     if(max>30&&Math.random()<.2)m.gl=.15;m.gl-=dt;
     for(let k=food.length-1;k>=0;k--){const f=food[k];if((f.x-m.x)**2+(f.y-m.y)**2<4){food.splice(k,1);eat(.02);ripple(f.x,f.y,3,.8,8);}}}
 }
 function drawMinnows(){const bod=C('#94a8a6'),hd=C('#cfdbd6'),a=1-murk*.45;
-  for(const m of minnows.concat(minnows2)){const sp=Math.hypot(m.vx,m.vy)||1,dx=m.vx/sp,dy=m.vy/sp;
+  for(const m of minnows.concat(minnows2)){const sp=Math.hypot(m.vx,m.vy);if(sp>1.5)m.ha=Math.atan2(m.vy,m.vx);const ha=m.ha??0,dx=Math.cos(ha),dy=Math.sin(ha);
     for(let k=0;k<3;k++)mul(m.x-dx*k+2,m.y-dy*k+3,.85);
     mix(m.x,m.y,m.gl>0?[230,240,230]:hd,.5*a);mix(m.x-dx,m.y-dy,bod,.42*a);mix(m.x-dx*2,m.y-dy*2,bod,.3*a);}}
 
 // ================= turtle =================
 let turtles=[];const TURTLE_ADULTS=2;const adultTurtles=()=>turtles.filter(t=>!t.baby&&!t.leaving),babyTurtle=()=>turtles.find(t=>t.baby&&!t.leaving);
 const TURTLE_V={
-  painted:{name:'painted turtle',shell:'#2a3522',shellL:'#3c4a30',seam:'#76723c',rimD:'#1e2616',rimR:'#b84a2a',skin:'#3a4428',skinL:'#4c5834',yl:'#d0bc4c',red:'#c8402a',eye:'#0c0a08'},
-  slider:{name:'red-eared slider',shell:'#34481e',shellL:'#4a6230',seam:'#b0aa48',rimD:'#28381a',rimR:'#c8b648',skin:'#3a5024',skinL:'#54703a',yl:'#d4d468',red:'#d8321e',eye:'#0c0a08'},
-  map:{name:'map turtle',shell:'#4a4834',shellL:'#605c44',seam:'#d0bc74',rimD:'#36341f',rimR:'#d8c47a',skin:'#3e4030',skinL:'#56583e',yl:'#e0cc78',red:'#e0cc78',eye:'#0c0a08'},
-  musk:{name:'musk turtle',shell:'#2c2118',shellL:'#3c2e22',seam:'#4e3c2a',rimD:'#1e1610',rimR:'#3e2c1c',skin:'#2e2a22',skinL:'#403a2e',yl:'#9a8a62',red:'#9a8a62',eye:'#0c0a08'},
-  albino:{name:'albino turtle',shell:'#e6d4a0',shellL:'#f4e6c0',seam:'#fff6dc',rimD:'#d4bc86',rimR:'#f2aa96',skin:'#f0e0c6',skinL:'#fff2dc',yl:'#ffffff',red:'#f49a9a',eye:'#d83a5a'}};
-const TV_KEYS=['painted','slider','map','musk'];
+  painted:{name:'painted turtle',pat:'painted',head:'stripe',shell:'#2a3522',shellL:'#3c4a30',seam:'#76723c',rimD:'#1e2616',rimR:'#b84a2a',skin:'#3a4428',skinL:'#4c5834',yl:'#d0bc4c',red:'#c8402a',eye:'#0c0a08'},
+  slider:{name:'red-eared slider',pat:'slider',head:'stripe',ear:1,shell:'#34481e',shellL:'#4a6230',seam:'#b0aa48',rimD:'#28381a',rimR:'#c8b648',skin:'#3a5024',skinL:'#54703a',yl:'#d4d468',red:'#d8321e',eye:'#0c0a08'},
+  map:{name:'map turtle',pat:'map',head:'stripe',shell:'#4a4834',shellL:'#605c44',seam:'#d0bc74',rimD:'#36341f',rimR:'#d8c47a',skin:'#3e4030',skinL:'#56583e',yl:'#e0cc78',red:'#e0cc78',eye:'#0c0a08'},
+  musk:{name:'musk turtle',pat:'plain',head:'musk',sz:.82,shell:'#2c2118',shellL:'#3c2e22',seam:'#1c140e',rimD:'#1e1610',rimR:'#3e2c1c',skin:'#2e2a22',skinL:'#403a2e',yl:'#9a8a62',red:'#9a8a62',eye:'#0c0a08',acc:'#34442a'},
+  snapping:{name:'snapping turtle',pat:'snap',head:'snap',sz:1.22,hs:1.3,shell:'#3a3426',shellL:'#5a5440',seam:'#221d14',rimD:'#2e281c',rimR:'#2e281c',skin:'#4a4434',skinL:'#625a44',yl:'#7a7050',red:'#7a7050',eye:'#3a2a0c',acc:'#425628'},
+  spotted:{name:'spotted turtle',pat:'spot',head:'spot',sz:.85,shell:'#16181c',shellL:'#2a2e34',seam:'#0a0c0e',rimD:'#121418',rimR:'#e8c440',skin:'#2a2a2c',skinL:'#3e3e42',yl:'#f0c848',red:'#e89a3a',eye:'#0c0a08',acc:'#f4d050'},
+  softshell:{name:'spiny softshell',pat:'soft',head:'soft',sz:1.05,rx:7.9,ry:7,shell:'#6a6a44',shellL:'#8c8c5e',seam:'#4a4a30',rimD:'#7a7a50',rimR:'#b0aa78',skin:'#6a6c48',skinL:'#888a60',yl:'#c8c08a',red:'#c8c08a',eye:'#0c0a08',acc:'#3c3c26'},
+  albino:{name:'albino turtle',pat:'painted',head:'stripe',shell:'#e6d4a0',shellL:'#f4e6c0',seam:'#fff6dc',rimD:'#d4bc86',rimR:'#f2aa96',skin:'#f0e0c6',skinL:'#fff2dc',yl:'#ffffff',red:'#f49a9a',eye:'#d83a5a'},
+  mossback:{name:'mossback elder',myth:1,pat:'moss',head:'moss',sz:1.3,shell:'#3e3020',shellL:'#56442c',seam:'#2a2016',rimD:'#342818',rimR:'#4a3a24',skin:'#4c4a30',skinL:'#68663e',yl:'#b0a878',red:'#b0a878',eye:'#e8d070',acc:'#3c7a2a',acc2:'#80c04c'},
+  starshell:{name:'starshell turtle',myth:1,pat:'star',head:'star',sz:1.1,shell:'#161c48',shellL:'#242c6a',seam:'#3a4a9a',rimD:'#10153a',rimR:'#5868c8',skin:'#2a3062',skinL:'#3e4688',yl:'#9ab0ff',red:'#9ab0ff',eye:'#a0f4ff',acc:'#ffffff',acc2:'#4a2a7a',glow:'#7ae0ff'},
+  embershell:{name:'embershell turtle',myth:1,pat:'ember',head:'ember',sz:1.15,shell:'#1c1716',shellL:'#302826',seam:'#ff7a2a',rimD:'#151010',rimR:'#3a2a22',skin:'#2c2422',skinL:'#403432',yl:'#ff9a3a',red:'#ff5a1a',eye:'#ffb030',acc:'#ff5a14',acc2:'#ffd848',glow:'#ff7a2a'}};
+const TV_KEYS=['painted','slider','map','musk','snapping','spotted','softshell'];
+const turtleWorth=t=>{const T2=TURTLE_V[t.v]||{};return Math.floor((t.paid||150)/2)*(T2.myth?4:t.v==='albino'?2:1);};
+// shell pattern shared by the pond sprite and the journal art. u,w: shell coords (7.2 x 5.7 units), se: ellipse metric.
+// returns [material key, raise 0..1, extra] or null for a gap in the shell edge
+function turtlePat(TP,u,w,se,sw=.28){const p=TP.pat,aw=Math.abs(w),cell=(a,b,s2)=>[Math.floor(a*s2),Math.floor(b*s2)];
+  if(p==='soft'){if(se>.86)return ['shellL',.4];const [cx,cy]=cell(u+20,w+20,.5),hx=(cx+.5)/.5-20,hy=(cy+.5)/.5-20,d=Math.hypot(u-hx,w-hy);
+    if(hash(cx,cy+3)>.45&&Math.abs(d-.55)<.22)return ['acc',.5];if(se<.25&&hash(Math.floor(u*2.5),Math.floor(w*2.5)+5)>.93)return ['shellL',.8];return ['shell',.55+(vnoise(u*.9,w*.9)-.5)*.4];}
+  const mossy=p==='moss'&&vnoise(u*.42+11,w*.42+3)>.47;
+  if(mossy){if(hash(Math.floor(u*1.5)+40,Math.floor(w*1.5)+77)>.92&&se<.85)return ['flower',.8,hash(Math.floor(u*1.5),Math.floor(w*1.5))];return [vnoise(u*1.3,w*1.3)>.56?'acc2':'acc',.6];}
+  if(se>.78){const a=Math.atan2(w,u),f=a*7/PI+30,k=Math.floor(f),fr=f%1,ds=Math.min((se-.78)*9,Math.min(fr,1-fr)*1.8);
+    if(p==='snap'&&u<-2.4&&se>.9&&fr>.55)return null;
+    if(ds<sw*.8)return [p==='star'||p==='ember'?'glow':'seam',0];
+    const r=clamp(ds/1.2,0,1);
+    if(p==='painted')return [k%3===0?'rimR':'rimD',r];
+    if(p==='slider'||p==='map')return [Math.abs(fr-.5)<.14&&se<.93?'rimR':'rimD',r];
+    if(p==='spot')return [hash(k,3)>.45&&Math.abs(fr-.5)<.2&&se<.92?'acc':'rimD',r];
+    if(p==='star')return [hash(k,9)>.6&&Math.abs(fr-.5)<.12&&Math.abs(se-.88)<.04?'acc':'rimD',r,hash(k,2)];
+    return ['rimD',r];}
+  let ds;if(aw<1.7)ds=Math.min(1.7-aw,Math.abs(u+3.4),Math.abs(u+.4),Math.abs(u-2.6));
+  else ds=Math.min(aw-1.7,Math.abs(u+3-(aw-1.7)*.35),Math.abs(u-.3-(aw-1.7)*.35),Math.abs(u-3.4-(aw-1.7)*.35));
+  ds=Math.min(ds,(.78-se)*9);const r=clamp(ds/1.4,0,1);
+  if(p==='ember'&&(ds<sw+.02||Math.abs(vnoise(u*.8+3,w*.8)-.5)<.03))return ['glow',0];
+  if(ds<sw)return [p==='star'?'glow':'seam',0];
+  if(p==='slider'&&ds>.75&&aw>1.7&&Math.abs(u-.3-(aw-1.7)*.35+1.5)<.7)return ['seam',r];
+  if(p==='map'&&ds>.62&&ds<.62+sw*1.2)return ['seam',r];
+  if(p==='plain'&&vnoise(u*.7+5,w*.7)>.68)return ['acc',r];
+  if(p==='snap'){if((aw<.45||Math.abs(aw-2.9)<.4)&&ds>.3)return ['shellL',r];if(vnoise(u*.6+9,w*.6)>.66)return ['acc',r];}
+  if(p==='spot'){const [cx,cy]=cell(u+20,w+20,.5),hx=(cx+.5)/.5-20,hy=(cy+.5)/.5-20;if(hash(cx,cy)>.45&&Math.hypot(u-hx,w-hy)<.62)return ['acc',1];}
+  if(p==='star'){const [cx,cy]=cell(u+20,w+20,1.6),hx=(cx+.2+hash(cx+3,cy)*.6)/1.6-20,hy=(cy+.2+hash(cx,cy+5)*.6)/1.6-20;if(hash(cx+7,cy)>.78&&Math.hypot(u-hx,w-hy)<.2)return ['acc',1,hash(cx,cy+9)];
+    if(vnoise(u*.5+2,w*.5+8)>.58)return ['acc2',r];}
+  if(p==='ember'&&vnoise(u*.9,w*.9)>.6)return ['shellL',r];
+  return ['shell',r];}
 function makeTurtle(spawn,v){if(!TURTLE_V[v])v=Math.random()<.1?'albino':pick(TV_KEYS);const p=randWater(28),t={v,x:p[0],y:p[1],a:rand(0,TAU),want:0,wt:0,dep:1,surf:rand(10,20),rt:0,ph:0,leaving:0};t.want=t.a;if(spawn){ripple(t.x,t.y,14,1.3,14);splashAt(t.x,t.y,8,.7);}return t;}
+// mythical turtles hatch only when the pond is just right
+const TMYTH=[{v:'mossback',hint:'Hatches in spring when pond health is 85 or more',ok:()=>season===0&&health>=85},
+  {v:'starshell',hint:'Hatches on a winter night',ok:()=>season===3&&nightAmt>.6},
+  {v:'embershell',hint:'Hatches in summer when a snapping turtle is a parent',ok:ad=>season===1&&ad.some(t=>t.v==='snapping')}];
+function turtleMyth(ad){const c=TMYTH.filter(m=>m.ok(ad));return c.length&&Math.random()<.4?pick(c).v:null;}
 function updTurtle(dt){for(const t of turtles.slice())updT(t,dt);
   // two adults lay eggs on the bank; a baby hatches after a while (one baby max)
-  if(adultTurtles().length>=TURTLE_ADULTS&&!babyTurtle()){S.eggT=(S.eggT||0)+dt;if(S.eggT>150){S.eggT=0;const par=pick(adultTurtles()),b=makeTurtle(true,Math.random()<.1?'albino':par.v);b.baby=true;b.paid=40;turtles.push(b);
-    toast(b.v==='albino'?'A rare albino baby turtle hatched!':'A baby '+TURTLE_V[b.v].name+' hatched!',PC(b.v==='albino'?'#f8d860':'#a8e070'));discover(turtleDex(b));}}else if(!adultTurtles().length)S.eggT=0;}
-function updT(t,dt){const ts=t.baby?.55:1;if(t.hide>0)t.hide-=dt;if(t.dv>0){t.dv-=dt;t.dep=Math.min(1,t.dep+dt*1.6);t.ph+=dt*4;}if(t.leaving>0){t.leaving+=dt/4;if(t.leaving>=1){turtles.splice(turtles.indexOf(t),1);return;}}
+  if(adultTurtles().length>=TURTLE_ADULTS&&!babyTurtle()){S.eggT=(S.eggT||0)+dt;if(S.eggT>150){S.eggT=0;const ad=adultTurtles(),par=pick(ad),mv=turtleMyth(ad);const b=makeTurtle(true,mv||(Math.random()<.1?'albino':par.v));b.baby=true;b.hatched=true;b.paid=mv?160:40;turtles.push(b);
+    if(mv){for(let j=0;j<30;j++)sparkles.push({x:b.x+rand(-10,10),y:b.y+rand(-8,6),vy:rand(-14,-6),m:0,t:rand(.6,1.4)});S.rip+=80;sfx('unlock');}
+    toast(mv?'A MYTHICAL '+TURTLE_V[mv].name.toUpperCase()+' hatched! +80 ripples':b.v==='albino'?'A rare albino baby turtle hatched!':'A baby '+TURTLE_V[b.v].name+' hatched!',PC(mv||b.v==='albino'?'#f8d860':'#a8e070'));discover(turtleDex(b));}}else if(!adultTurtles().length)S.eggT=0;}
+function updT(t,dt){const ts=t.baby?.55:1;{const TP=TURTLE_V[t.v];if(TP&&TP.myth&&!t.leaving&&Math.random()<dt*(TP.pat==='ember'?2.2:1.2)){const sc=(t.baby?.55:1)*(TP.sz||1)*1.15;sparkles.push({x:t.x+rand(-6,6)*sc,y:t.y+rand(-5,5)*sc,vy:-rand(3,9),t:rand(.5,1.1),m:0});}}if(t.hide>0)t.hide-=dt;if(t.dv>0){t.dv-=dt;t.dep=Math.min(1,t.dep+dt*1.6);t.ph+=dt*4;}if(t.leaving>0){t.leaving+=dt/4;if(t.leaving>=1){turtles.splice(turtles.indexOf(t),1);return;}}
   for(const o of turtles){if(o===t)continue;const dx=t.x-o.x,dy=t.y-o.y,d=Math.hypot(dx,dy);if(d<18&&d>.1)t.want+=angDiff(Math.atan2(dy,dx),t.want)*dt*1.5;}
   t.wt-=dt;if(t.wt<0){t.wt=rand(3,7);t.want+=rand(-1,1);}
   let tx=Math.cos(t.want),ty=Math.sin(t.want);const ah=distAt(t.x+Math.cos(t.a)*20,t.y+Math.sin(t.a)*20);
@@ -681,37 +860,59 @@ function updT(t,dt){const ts=t.baby?.55:1;if(t.hide>0)t.hide-=dt;if(t.dv>0){t.dv
   if(t.surf<0&&!t.leaving){t.dep=Math.max(0,t.dep-dt*.4);t.rt-=dt;if(t.rt<0&&t.dep<.3){t.rt=1.3;ripple(t.x+Math.cos(t.a)*9,t.y+Math.sin(t.a)*9,7,.9,9);}
     if(t.surf<-9)t.surf=rand(14,26);}else t.dep=Math.min(1,t.dep+dt*.3);}
 function drawTurtle(){for(const t of turtles)drawT(t);}
-function drawT(t){const sc=t.baby?.55:1,ca=Math.cos(t.a),sa=Math.sin(t.a),tint=Math.min(.97,.22+t.dep*.33+murk*.15+t.leaving*.7);
-  const TP=TURTLE_V[t.v]||TURTLE_V.painted,shell=C(TP.shell),shellL=C(TP.shellL),seam=C(TP.seam),rimD=C(TP.rimD),rimR=C(TP.rimR),skin=C(TP.skin),skinL=C(TP.skinL),yl=C(TP.yl),red=C(TP.red),claw=C(t.v==='albino'?'#fff4e8':'#d8d0b0'),eyeC=C(TP.eye);
+const TPC={};
+function turtleCols(v){if(TPC[v])return TPC[v];const TP=TURTLE_V[v]||TURTLE_V.painted,o={};for(const k of ['shell','shellL','seam','rimD','rimR','skin','skinL','yl','red','eye'])o[k]=C(TP[k]);
+  o.acc=C(TP.acc||TP.seam);o.acc2=C(TP.acc2||TP.shellL);o.glow=C(TP.glow||TP.seam);o.claw=C(v==='albino'?'#fff4e8':'#d8d0b0');o.web=o.skin.map(q=>q*.7);return TPC[v]=o;}
+let TBUF=null;
+function drawT(t){const TP=TURTLE_V[t.v]||TURTLE_V.painted,K=turtleCols(t.v),sc=(t.baby?.55:1)*(TP.sz||1)*1.15,RX=TP.rx||7.2,RY=TP.ry||5.7,ex2=RX-7.2,ca=Math.cos(t.a),sa=Math.sin(t.a);
+  const tint=Math.min(.97,.22+t.dep*.33+murk*.15+t.leaving*.7),pat=TP.pat,hd=TP.head,hs=TP.hs||1;
   const ph=t.ph,tr=t.turn||0,sway=Math.sin(ph)*.25;
-  // legs with webbed feet: diagonal paddling (front-left with back-right); feet spread on the power stroke, fold on the return
   const legs=[];for(const sd of [-1,1]){const fph=ph+(sd>0?0:PI),bias=-tr*sd*.3;
-    legs.push({jx:3.4,jy:sd*4.2,th:sd*(1.25+.6*Math.sin(fph)+bias),L:2.3,open:Math.cos(fph)>0,sp:2.2});
-    legs.push({jx:-4.2,jy:sd*3.9,th:sd*(2.35+.45*Math.sin(fph+PI)),L:1.9,open:Math.cos(fph+PI)>0,sp:2});}
+    legs.push({jx:3.4*RX/7.2,jy:sd*4.2*RY/5.7,th:sd*(1.25+.6*Math.sin(fph)+bias),L:2.3*(hd==='snap'?1.15:1),open:Math.cos(fph)>0,sp:2.2});
+    legs.push({jx:-4.2*RX/7.2,jy:sd*3.9*RY/5.7,th:sd*(2.35+.45*Math.sin(fph+PI)),L:1.9,open:Math.cos(fph+PI)>0,sp:2});}
   for(const g of legs){g.c=Math.cos(g.th);g.s=Math.sin(g.th);g.spr=g.open?g.sp:g.sp*.55;}
-  const hx=8.3+Math.max(0,Math.sin(ph))*.6-Math.min(1,Math.max(0,t.hide||0)*2)*3.4,hy=Math.sin(ph*.5)*.4+tr*.7,tw=Math.sin(ph*2.2)*.7;
-  for(let y=-14;y<=14;y++)for(let x=-14;x<=14;x++){const px=Math.round(t.x)+x,py=Math.round(t.y)+y;if(!inb(px,py))continue;
-    const lx=(x*ca+y*sa)/sc,ly=(-x*sa+y*ca)/sc-sway;let c=null;
-    const se=(lx/7.2)**2+(ly/5.7)**2;
-    if(se<=1){
-      if(se>.78){const a=Math.atan2(ly,lx),k=Math.floor(a*7/PI+30),fr=(a*7/PI+30)%1;c=fr<.12?seam:k%3===0?rimR:rimD;}
-      else{const vert=Math.abs(ly)<1.7,cross=vert&&[-3.4,-.4,2.6].some(q=>Math.abs(lx-q)<.3),side=Math.abs(Math.abs(ly)-1.7)<.28&&Math.abs(lx)<5.4,
-          rad=!vert&&[-3,.3,3.4].some(q=>Math.abs(lx-q-(Math.abs(ly)-1.7)*.35)<.3);
-        c=cross||side||rad?seam:shell;if(c===shell&&lx<0&&ly<0&&se<.45)c=shellL;
-        if(c===shell&&((Math.floor(lx*1.3)+Math.floor(ly*1.3))%3===0)&&se>.3)c=shell.map(v=>v*.9);}}
-    else{const dh=((lx-hx)/2.6)**2+((ly-hy)/2.1)**2,dn=((lx-6.8)/1.8)**2+((ly-hy*.5)/1.4)**2,lyh=ly-hy;
-      if(dh<=1){c=skin;if(Math.abs(lyh)<.35||Math.abs(Math.abs(lyh)-1.15)<.3&&lx>hx-1.5)c=yl;if(Math.abs(lx-(hx-1))<.7&&Math.abs(Math.abs(lyh)-1.6)<.45)c=red;if(lx>hx+1.8)c=skinL;}
-      else if(dn<=1)c=Math.abs(ly-hy*.5)<.35||Math.abs(Math.abs(ly-hy*.5)-1)<.25?yl:skin;
-      else if(((lx+7.7)/1.9)**2+((ly-tw)/.8)**2<=1)c=skin;
+  const hx=8.3+ex2+(hs-1)*2+Math.max(0,Math.sin(ph))*.6-Math.min(1,Math.max(0,t.hide||0)*2)*3.4,hy=Math.sin(ph*.5)*.4+tr*.7,tw=Math.sin(ph*2.2)*.7;
+  const tailL=hd==='snap'?4.2:1.9,tailX=-7.7-ex2-(hd==='snap'?2.2:0);
+  const Rr=Math.ceil(16*sc*Math.max(1,RX/7.2)+(hd==='snap'?3:0)),N=2*Rr+1;if(!TBUF||TBUF.n<N*N)TBUF={n:N*N,c:new Int32Array(N*N*3),g:new Uint8Array(N*N),on:new Uint8Array(N*N)};
+  const BC=TBUF.c,BG=TBUF.g,ON=TBUF.on;ON.fill(0,0,N*N);
+  const cx0=Math.round(t.x),cy0=Math.round(t.y);
+  for(let y=-Rr;y<=Rr;y++)for(let x=-Rr;x<=Rr;x++){const lx=(x*ca+y*sa)/sc,ly=(-x*sa+y*ca)/sc-sway,light=clamp(-(x+y*1.2)/(Rr*1.4),-1,1);let c=null,f=1,gl=0;
+    const se=(lx/RX)**2+(ly/RY)**2;
+    if(se<=1){const u=lx/RX*7.2,w=ly/RY*5.7,pr=turtlePat(TP,u,w,se,.5/sc);
+      if(pr){const key=pr[0],r=pr[1],h=Math.sqrt(1-se);
+        if(key==='flower')c=pr[2]>.5?[248,190,214]:[250,246,228];else c=K[key];
+        f=.72+.2*h+.18*r*(1-se*.5)+.2*light*h;if(se>.93&&key!=='glow')f*=.72;if(pat==='plain'||pat==='snap')f+=.08*h;
+        if(key==='glow'){gl=1;f=1;if(pat==='ember'){const q=.5+.5*Math.sin(T*2.4+u*.6+w*.3);c=[lerp(K.acc[0],K.acc2[0],q),lerp(K.acc[1],K.acc2[1],q),lerp(K.acc[2],K.acc2[2],q)];}else f=.8+.3*Math.sin(T*1.7+u*.4);}
+        if(key==='acc'&&pat==='star'){gl=1;f=.45+.75*Math.max(0,Math.sin(T*3+(pr[2]||0)*30));}
+        if(key==='flower')gl=0;}}
+    if(!c&&se>1){const dh=((lx-hx)/(2.6*hs))**2+((ly-hy)/(2.1*hs))**2,dn=((lx-6.8-ex2)/(1.8*hs))**2+((ly-hy*.5)/(1.4*hs))**2,lyh=(ly-hy)/hs,lxh=(lx-hx)/hs;
+      const sk=()=>{f=.86+.16*light;};
+      if(hd==='soft'&&((lx-hx-2.6*hs)/1.3)**2+((ly-hy)/.55)**2<=1){c=K.skinL;sk();}
+      else if(dh<=1){sk();c=K.skin;
+        if(hd==='stripe'){if(Math.abs(lyh)<.35||Math.abs(Math.abs(lyh)-1.15)<.3&&lxh>-1.5)c=K.yl;if(Math.abs(lxh+1)<.7&&Math.abs(Math.abs(lyh)-1.6)<.45)c=K.red;if(TP.ear&&Math.abs(lxh+1)<1&&Math.abs(Math.abs(lyh)-1.55)<.6)c=K.red;}
+        else if(hd==='musk'){if(Math.abs(Math.abs(lyh)-1.2)<.25&&lxh>-1.4)c=K.yl;}
+        else if(hd==='snap'){if(lxh>1.4)c=K.yl;else if(vnoise(lx*1.3+4,ly*1.3)>.62)c=K.skinL;else if(hash(Math.round(lx*2),Math.round(ly*2))>.85)c=K.skin.map(q=>q*.75);}
+        else if(hd==='spot'){if(hash(Math.round(lx*1.4)+3,Math.round(ly*1.4))>.7)c=K.yl;}
+        else if(hd==='moss'){if(lxh>1.2)c=K.yl;else if(vnoise(lx+2,ly)>.6)c=K.skinL;if(lxh<-1.2&&Math.abs(lyh)<.6)c=[200,196,170];}
+        else if(hd==='star'){if(hash(Math.round(lx*1.6),Math.round(ly*1.6)+4)>.88){c=[230,240,255];gl=1;}}
+        else if(hd==='ember'){if(Math.abs(Math.abs(lyh)-.9)<.22&&lxh>-1){c=K.acc;gl=1;}}
+        if(lx>hx+1.8*hs&&c===K.skin)c=K.skinL;}
+      else if(dn<=1){sk();c=(hd==='stripe'||hd==='musk')&&(Math.abs(ly-hy*.5)<.35||Math.abs(Math.abs(ly-hy*.5)-1)<.25)?K.yl:K.skin;if(hd==='spot'&&hash(Math.round(lx*1.4),Math.round(ly*1.4)+9)>.7)c=K.yl;}
+      else if(((lx-tailX)/tailL)**2+((ly-tw*(lx<tailX?1.5:1))/(hd==='snap'?.95:.8))**2<=1){sk();c=K.skin;if(hd==='snap'&&Math.abs(ly-tw)<.35&&((Math.round(lx*1.5))%2===0))c=K.skinL;}
       else for(const g of legs){const qx=(lx-g.jx)*g.c+(ly-g.jy)*g.s,qy=-(lx-g.jx)*g.s+(ly-g.jy)*g.c;
-        if(qx>=-.6&&qx<=g.L&&Math.abs(qy)<=1.15){c=qy*Math.sign(g.th)<-.5?skinL:skin;break;}
-        const fx=qx-g.L,fw=.9+g.spr*(fx/2.6);if(fx>=0&&fx<=2.6&&Math.abs(qy)<=fw){const tip=fx>2.1&&(Math.abs(qy)<.4||Math.abs(Math.abs(qy)-fw*.85)<.4);c=tip?claw:Math.abs(qy)>fw*.55?C('#2a331e'):skin;break;}}}
-    if(!c)continue;const j=py*W+px;
-    const sx=px+Math.round(3*sc),sy=py+Math.round(4*sc);if(inb(sx,sy)&&mask[sy*W+sx]===2)mulI(sy*W+sx,.72+t.leaving*.28);
-    fb[j]=P(lerp(c[0],WATER_TINT[0],tint),lerp(c[1],WATER_TINT[1],tint),lerp(c[2],WATER_TINT[2],tint));}
+        if(qx>=-.6&&qx<=g.L&&Math.abs(qy)<=1.15*(hd==='snap'?1.15:1)){sk();c=qy*Math.sign(g.th)<-.5?K.skinL:K.skin;if(hd==='spot'&&hash(Math.round(lx*1.5),Math.round(ly*1.5))>.8)c=K.yl;break;}
+        const fx=qx-g.L,fw=.9+g.spr*(fx/2.6);if(fx>=0&&fx<=2.6&&Math.abs(qy)<=fw){sk();const tip=fx>2.1&&(Math.abs(qy)<.4||Math.abs(Math.abs(qy)-fw*.85)<.4);c=tip?K.claw:Math.abs(qy)>fw*.55?K.web:K.skin;break;}}}
+    if(!c)continue;const bi=(y+Rr)*N+(x+Rr);ON[bi]=1;BG[bi]=gl;BC[bi*3]=clamp(c[0]*f,0,255);BC[bi*3+1]=clamp(c[1]*f,0,255);BC[bi*3+2]=clamp(c[2]*f,0,255);}
+  // shadow, then the turtle, then a soft dark outline so it reads against the water
+  const so=Math.round(3*sc),so2=Math.round(4*sc);
+  for(let y=-Rr;y<=Rr;y++)for(let x=-Rr;x<=Rr;x++){const bi=(y+Rr)*N+(x+Rr);if(!ON[bi])continue;const sx=cx0+x+so,sy=cy0+y+so2;if(inb(sx,sy)&&mask[sy*W+sx]===2){const ox=x+so,oy=y+so2;if(Math.abs(ox)>Rr||Math.abs(oy)>Rr||!ON[(oy+Rr)*N+ox+Rr])mulI(sy*W+sx,.72+t.leaving*.28);}}
+  const ol=(1-tint)*.42;
+  for(let y=-Rr;y<=Rr;y++)for(let x=-Rr;x<=Rr;x++){const bi=(y+Rr)*N+(x+Rr),px=cx0+x,py=cy0+y;if(!inb(px,py))continue;const j=py*W+px;
+    if(ON[bi]){const tn=BG[bi]?tint*.35:tint;fb[j]=P(lerp(BC[bi*3],WATER_TINT[0],tn),lerp(BC[bi*3+1],WATER_TINT[1],tn),lerp(BC[bi*3+2],WATER_TINT[2],tn));}
+    else if(ol>.02&&((x>-Rr&&ON[bi-1])||(x<Rr&&ON[bi+1])||(y>-Rr&&ON[bi-N])||(y<Rr&&ON[bi+N])))mulI(j,1-ol);}
   if(t.dep<.4&&!t.baby){const wx=t.x+ca*-2-sa*-2.4,wy=t.y+sa*-2+ca*-2.4;mix(wx,wy,[200,220,200],.55);mix(wx+ca,wy+sa,[180,200,180],.35);}
-  const ex=t.x+(ca*(hx+.9)-sa*(hy))*sc,ey=t.y+(sa*(hx+.9)+ca*(hy))*sc;
-  for(const sd of [-1,1])mix(ex-sa*sd*.95*sc,ey+ca*sd*.95*sc,eyeC,(1-tint)*.95);
+  const ex=t.x+(ca*(hx+.9*hs)-sa*(hy))*sc,ey=t.y+(sa*(hx+.9*hs)+ca*(hy))*sc,myE=TP.myth?.35:1;
+  for(const sd of [-1,1]){const qx=ex-sa*sd*.95*sc*hs,qy=ey+ca*sd*.95*sc*hs;mix(qx,qy,K.eye,(1-tint*myE)*.95);if(TP.myth)mix(qx+ca*.6,qy+sa*.6,[255,255,240],(1-tint*.5)*.35);}
   if(t.dep<.3&&Math.sin(ph*2)>.9)mix(ex+ca*1.5,ey+sa*1.5,[230,240,240],.6);}
 
 // ================= water striders =================
@@ -731,12 +932,28 @@ function drawStriders(){const dk=C('#26221c'),hl=[220,240,240];
 
 // ================= crawfish =================
 let craws=[];
-function makeCraw(spawn){let p=[CX,CY];for(let k=0;k<300;k++){const q=randWater(3);if(distAt(q[0],q[1])<14){p=q;break;}}
-  if(spawn)ripple(p[0],p[1],8,1,10);return {x:p[0],y:p[1],a:rand(0,TAU),st:'walk',t:rand(1,4),lp:rand(0,TAU),sc:rand(1.1,1.35),leaving:0};}
+const CRAW_V={
+  swamp:{name:'red swamp crawfish',br:'#8a4a26',dk:'#5a2c16',lt:'#c47a42',cl:'#8a3a1e',hd:['#3c120a','#62200e','#8a3418','#b04e24','#d47038'],w:50},
+  blue:{name:'electric blue crayfish',br:'#2a66d0',dk:'#163a8a',lt:'#7ab8ff',cl:'#2a5ac8',hd:['#0c1c4a','#163a8a','#2a62c8','#4a8ae8','#8ac0ff'],w:20},
+  orange:{name:'orange dwarf crayfish',sz:.82,br:'#f07818',dk:'#b04a10',lt:'#ffb060',cl:'#ff8a20',hd:['#4a1804','#8a3408','#d0600e','#f48a24','#ffc070'],w:20},
+  calico:{name:'calico crawfish',pat:'mottle',br:'#6a4aa8',dk:'#3a2a6a',lt:'#a888e0',cl:'#e8703a',acc:'#e8a040',hd:['#1e1438','#3a2a6a','#6248a0','#8a6ad0','#b8a0f0'],w:10},
+  crystal:{name:'crystal crawfish',myth:1,pat:'glass',br:'#9adcf4',dk:'#4a9ccc',lt:'#eaffff',cl:'#bff0ff',acc:'#ffffff',hd:['#2a6a90','#4a9ccc','#86cce8','#c0ecfa','#f4ffff'],
+    hint:'Wanders in during winter when pond health is 80 or more',ok:()=>season===3&&health>=80},
+  golden:{name:'golden emperor',myth:1,pat:'gems',sz:1.38,br:'#e2b02a',dk:'#9a6a0e',lt:'#fff0a0',cl:'#f0c440',acc:'#e0204a',hd:['#5a3a04','#9a6a0e','#d8a424','#f4cc48','#fff4b0'],
+    hint:'Wanders in when 5 crawfish live in a pond with health 90 or more',ok:()=>craws.filter(c=>!c.leaving).length>=5&&health>=90}};
+const CV_KEYS=Object.keys(CRAW_V),crawDex=c=>!c.v||c.v==='swamp'?'crawfish':'craw_'+c.v;
+const crawWorth=c=>{const V=CRAW_V[c.v]||{};return Math.floor((c.paid||20)/2)*(V.myth?10:c.v==='calico'?2:1);};
+function pickCrawV(){let r=Math.random()*100;for(const k of CV_KEYS){const w=CRAW_V[k].w||0;if(r<w)return k;r-=w;}return 'swamp';}
+function makeCraw(spawn,v){if(!CRAW_V[v])v=pickCrawV();let p=[CX,CY];for(let k=0;k<300;k++){const q=randWater(3);if(distAt(q[0],q[1])<14){p=q;break;}}
+  if(spawn)ripple(p[0],p[1],8,1,10);return {v,x:p[0],y:p[1],a:rand(0,TAU),st:'walk',t:rand(1,4),lp:rand(0,TAU),sc:rand(1.1,1.35)*(CRAW_V[v].sz||1),leaving:0};}
+function crawMythVisit(){for(const k of CV_KEYS){const V=CRAW_V[k];if(!V.myth||craws.some(c=>c.v===k&&!c.leaving)||!V.ok()||Math.random()>.03)continue;
+  const c=makeCraw(true,k);c.paid=200;craws.push(c);for(let j=0;j<24;j++)sparkles.push({x:c.x+rand(-8,8),y:c.y+rand(-6,6),vy:rand(-12,-5),m:0,t:rand(.6,1.3)});
+  toast('A MYTHICAL '+V.name.toUpperCase()+' crept into the pond!',PC('#f8d860'));sfx('unlock');discover(crawDex(c));return;}}
 function crawFlee(c){if(c.st==='flee')return;c.st='flee';c.t=rand(.3,.45);}
 function updCraws(dt){for(let i=craws.length-1;i>=0;i--){const c=craws[i];
   if(c.leaving>0){c.leaving+=dt/3;if(c.leaving>=1){craws.splice(i,1);continue;}}
   for(const k of koi)if((k.x-c.x)**2+(k.y-c.y)**2<14*14&&c.st!=='flee'&&Math.random()<dt*3)crawFlee(c);
+  {const V=CRAW_V[c.v];if(V&&V.myth&&!c.leaving&&Math.random()<dt*1.4)sparkles.push({x:c.x+rand(-4,4),y:c.y+rand(-3,3),vy:-rand(2,7),t:rand(.4,.9),m:0});}
   c.t-=dt;
   if(c.st==='walk'){c.a+=rand(-1,1)*dt*1.5;const d=distAt(c.x,c.y),g=grad(c.x,c.y);
     if(d>15)c.a+=angDiff(Math.atan2(-g[1],-g[0]),c.a)*dt*1.5;else if(d<3)c.a+=angDiff(Math.atan2(g[1],g[0]),c.a)*dt*2;
@@ -745,20 +962,33 @@ function updCraws(dt){for(let i=craws.length-1;i>=0;i--){const c=craws[i];
   else if(c.st==='pause'){if(Math.random()<dt*.6)c.a+=rand(-.4,.4);if(c.t<0){c.st='walk';c.t=rand(2,6);}}
   else if(c.st==='claws'){if(c.t<0){c.st='pause';c.t=rand(1,2);}}
   else{const nx=c.x-Math.cos(c.a)*38*dt,ny=c.y-Math.sin(c.a)*38*dt;if(distAt(nx,ny)>1.5){c.x=nx;c.y=ny;}if(c.t<0){c.st='pause';c.t=rand(1.5,3);}}}}
-function drawCraws(){const br=C('#8a4a26'),dk=C('#5a2c16'),lt=C('#c47a42'),cl=C('#8a3a1e');
-  for(const c of craws){const cs=c.st==='claws'?1:0,t=Math.min(.97,.2+murk*.2+c.leaving*.75),ca=Math.cos(c.a),sa=Math.sin(c.a),s=c.sc,tail=c.st==='flee'?Math.sin(T*40)*.8:0;
+const CRC={};function crawCols(v){if(CRC[v])return CRC[v];const V=CRAW_V[v]||CRAW_V.swamp;return CRC[v]={br:C(V.br),dk:C(V.dk),lt:C(V.lt),cl:C(V.cl),acc:C(V.acc||V.lt),tip:C(V.lt).map(q=>Math.min(255,q*1.1))};}
+function drawCraws(){
+  for(const c of craws){const V=CRAW_V[c.v]||CRAW_V.swamp,K=crawCols(c.v),pat=V.pat,glass=pat==='glass',cs=c.st==='claws'?1:0,t0=Math.min(.97,.2+murk*.2+c.leaving*.75),t=V.myth?t0*.45:t0,ca=Math.cos(c.a),sa=Math.sin(c.a),s=c.sc,tail=c.st==='flee'?Math.sin(T*40)*.8:0;
     const W2=(lx,ly)=>[c.x+(ca*lx-sa*ly)*s,c.y+(sa*lx+ca*ly)*s];
     const px=(lx,ly,col,a=1)=>{const [x,y]=W2(lx,ly);mix(x,y,[lerp(col[0],WATER_TINT[0],t),lerp(col[1],WATER_TINT[1],t),lerp(col[2],WATER_TINT[2],t)],a);};
-    for(let k=-5;k<=4;k++){const [x,y]=W2(k,0);mul(x+2,y+3,.85);}
-    for(let k=0;k<3;k++)for(const sd of [-1,1]){const lg=Math.sin(c.lp+k*1.7+(sd>0?PI:0))*.5;px(.6-k*1.1+lg,sd*2.3,dk,.7);}
-    for(let y=-9;y<=9;y++)for(let x=-9;x<=9;x++){const lx=(x*ca+y*sa)/s,ly=(-x*sa+y*ca)/s;let col=null;
-      if(((lx-1)/2.2)**2+(ly/1.5)**2<=1)col=ly<-.5?lt:br;
-      else if(((lx+2.6)/2.2)**2+(ly/1.2)**2<=1)col=(Math.floor(lx+10)%2)?br:dk;
-      else if(lx<-4.2&&lx>-6&&Math.abs(ly-tail)<=1+(-4.2-lx)*.7)col=dk;
-      else{for(const sd of [-1,1]){if(((lx-5-cs*.9)/1.4)**2+((ly-sd*(2.4+cs*(1.3+Math.sin(T*9)*.4)))/(.95+cs*.2))**2<=1||((lx-3.6-cs*.4)**2+(ly-sd*(1.6+cs*.8))**2)<.5+cs*.4){col=cl;break;}}}
+    for(let k=-5;k<=4;k++){const [x,y]=W2(k,0);mul(x+2,y+3,glass?.92:.85);}
+    for(let k=0;k<3;k++)for(const sd of [-1,1]){const lg=Math.sin(c.lp+k*1.7+(sd>0?PI:0))*.5;px(.6-k*1.1+lg,sd*2.3,K.dk,.75);px(.6-k*1.1+lg*1.4,sd*3,K.dk,.4);}
+    const R2=Math.ceil(9*s/1.2),drawn=new Set();
+    for(let y=-R2;y<=R2;y++)for(let x=-R2;x<=R2;x++){const lx=(x*ca+y*sa)/s,ly=(-x*sa+y*ca)/s;let col=null,f=1,gem=0;
+      const ec=((lx-1)/2.2)**2+(ly/1.5)**2,et=((lx+2.6)/2.2)**2+(ly/1.2)**2;
+      if(ec<=1){col=ly<-.5?K.lt:K.br;if(Math.abs(ly)<.3&&lx<1.6)col=K.dk;f=1.08-ec*.25;
+        if(pat==='mottle'&&hash(Math.round(lx*2)+5,Math.round(ly*2))>.62)col=K.acc;
+        if(pat==='gems'&&Math.abs(ly)<.5&&Math.abs(lx-.6)<.5){col=K.acc;gem=1;}
+        if(lx>2.6&&Math.abs(Math.abs(ly)-.75)<.4){col=[16,12,10];f=1;}}
+      else if(et<=1){const seg=Math.floor(lx+10)%2;col=seg?K.br:K.dk;f=1.02-et*.2+(ly<0?.08:0);
+        if(pat==='mottle'&&hash(Math.round(lx*2),Math.round(ly*2)+9)>.6)col=K.acc;if(pat==='gems'&&seg&&Math.abs(ly)<.4){col=K.acc;gem=1;}}
+      else if(lx<-4.2&&lx>-6.2&&Math.abs(ly-tail)<=1+(-4.2-lx)*.75){col=lx<-5.4?K.lt:K.dk;}
+      else{for(const sd of [-1,1]){const kx=(lx-5-cs*.9)/1.4,ky=(ly-sd*(2.4+cs*(1.3+Math.sin(T*9)*.4)))/(.95+cs*.2);
+        if(kx*kx+ky*ky<=1){col=kx>.45?K.tip:K.cl;f=1.05-(ky*sd<0?0:.12);break;}
+        if((lx-3.6-cs*.4)**2+(ly-sd*(1.6+cs*.8))**2<.5+cs*.4){col=K.cl;f=.9;break;}}}
       if(!col)continue;const X=Math.round(c.x)+x,Y=Math.round(c.y)+y;if(!inb(X,Y)||mask[Y*W+X]!==2)continue;
-      fb[Y*W+X]=P(lerp(col[0],WATER_TINT[0],t),lerp(col[1],WATER_TINT[1],t),lerp(col[2],WATER_TINT[2],t));}
-    for(const sd of [-1,1])for(let k=1;k<=4;k++)px(2.6+k*1.3,sd*(.6+k*.45+Math.sin(T*2+c.lp+sd)*.25*k/4),lt,.45);}}
+      if(glass&&hash(X*3+((T*4)|0),Y)>.93){col=K.acc;f=1.2;}
+      const r=clamp(col[0]*f,0,255),g=clamp(col[1]*f,0,255),bb=clamp(col[2]*f,0,255),tn=gem?t*.3:t;
+      drawn.add(Y*W+X);if(glass)mixI(Y*W+X,lerp(r,WATER_TINT[0],tn),lerp(g,WATER_TINT[1],tn),lerp(bb,WATER_TINT[2],tn),.72);
+      else fb[Y*W+X]=P(lerp(r,WATER_TINT[0],tn),lerp(g,WATER_TINT[1],tn),lerp(bb,WATER_TINT[2],tn));}
+    {const ol=(1-t0)*(glass?.18:.32);if(ol>.02){const done=new Set();for(const i of drawn)for(const j of [i-1,i+1,i-W,i+W])if(!drawn.has(j)&&!done.has(j)&&j>=0&&j<W*H&&mask[j]===2){done.add(j);mulI(j,1-ol);}}}
+    for(const sd of [-1,1])for(let k=1;k<=4;k++)px(2.6+k*1.3,sd*(.6+k*.45+Math.sin(T*2+c.lp+sd)*.25*k/4),K.lt,.45);}}
 
 // ================= frogs =================
 let perches=[],frogs=[];
@@ -906,14 +1136,14 @@ function ecoUpdate(dt){
   // minnows breed or dwindle
   const mTier=Math.min(4,Math.floor(health/25)),mCap=10+mTier*6;
   if(S.minTier===undefined)S.minTier=mTier;
-  if(mTier>S.minTier){S.minTier=mTier;const n=Math.min(6,mCap-minnows.length);for(let k=0;k<n;k++)addMinnow();if(n>0){toast('Pond health '+mTier*25+'! '+n+' more minnows joined the school',PC('#a8e0f0'));ripple(school.x,school.y,14,1.2,14);}}
+  if(mTier>S.minTier&&!CH.lock.min){S.minTier=mTier;const n=Math.min(6,mCap-minnows.length);for(let k=0;k<n;k++)addMinnow();if(n>0){toast('Pond health '+mTier*25+'! '+n+' more minnows joined the school',PC('#a8e0f0'));ripple(school.x,school.y,14,1.2,14);}}
   else if(mTier<S.minTier&&health<S.minTier*25-8)S.minTier=mTier;
-  S.mt-=dt;if(S.mt<0){S.mt=rand(35,55);if(health>45&&minnows.length<mCap){addMinnow();}else if((health<25&&minnows.length>3)||minnows.length>mCap){minnows.pop();}}
+  if(!CH.lock.min)S.mt-=dt;if(S.mt<0){S.mt=rand(35,55);if(health>45&&minnows.length<mCap){addMinnow();}else if((health<25&&minnows.length>3)||minnows.length>mCap){minnows.pop();}}
   // fireflies
   brownEco();
-  ffOn=health>=72?Math.min(24,Math.round(clamp(6+Math.floor((health-72)*1.2),0,24)*[.6,1.25,.6,0][season])):0;
+  ffOn=CH.ff!==null?CH.ff:health>=72?Math.min(24,Math.round(clamp(6+Math.floor((health-72)*1.2),0,24)*[.6,1.25,.6,0][season])):0;
   // wild visitors
-  visT-=dt;if(visT<0){visT=rand(6,12);visitors();}
+  visT-=dt;if(visT<0){visT=rand(6,12);visitors();crawMythVisit();}
 }
 function visitors(){
   const tallN=reeds.filter(r=>r.tall).length;
@@ -921,13 +1151,13 @@ function visitors(){
     frog:(h>=40&&pads.length>=2)?clamp(1+Math.floor((h-40)/10),0,Math.min(4,perches.length-1)):0,
     fly:(h>=45&&tallN>=3&&season!==3)?clamp(1+Math.floor((h-45)/10),0,4):0});
   const up=tgt(health),dn=tgt(health+8),opts=[];
-  if(striders.length<up.str)opts.push(()=>{addStrider();if(striders.length===3)toast('More water striders are skating in');});
+  if(CH.lock.str){}else if(striders.length<up.str)opts.push(()=>{addStrider();if(striders.length===3)toast('More water striders are skating in');});
   else if(striders.length>tgt(health).str)opts.push(()=>{const s=striders.pop();ripple(s.x,s.y,5,1,8);if(!striders.length)toast('The water striders moved on - the pond is getting healthier',PC('#90c8f8'));});
   const fr=frogs.filter(f=>!f.leaving);
   // frogs are bought from the pond menu now; they only hop away if the pond gets too unhealthy
   if(fr.length&&health<32)opts.push(()=>{const f=fr.find(f=>f.state==='sit');if(f){f.leave();toast('A frog left the pond - health is too low',PC('#f08a6a'));}});
   const fy=flies.filter(f=>!f.leaving);
-  if(fy.length<up.fly)opts.push(()=>{const used=fy.map(f=>f.c.join());const col=FLYC.find(c=>!used.includes(C(c).join()))||pick(FLYC);flies.push(new Fly(col,true));toast(fy.length?'Another dragonfly arrived':'A dragonfly arrived!',PC('#90c8f8'));discover('dragonfly');});
+  if(CH.lock.fly){}else if(fy.length<up.fly)opts.push(()=>{const used=fy.map(f=>f.c.join());const col=FLYC.find(c=>!used.includes(C(c).join()))||pick(FLYC);flies.push(new Fly(col,true));toast(fy.length?'Another dragonfly arrived':'A dragonfly arrived!',PC('#90c8f8'));discover('dragonfly');});
   else if(fy.length>dn.fly)opts.push(()=>{fy[0].leave();toast('A dragonfly flew away',PC('#f08a6a'));});
   if(opts.length)pick(opts)();
 }
@@ -935,7 +1165,7 @@ function visitors(){
 // ================= shop =================
 const koiCount=()=>koi.filter(k=>!k.leaving).length;
 const SHOP=[
-  {name:'CRAWFISH',thr:30,max:5,n:()=>craws.filter(c=>!c.leaving).length,cost:()=>20+craws.length*5,buy(){craws.push(makeCraw(true));toast('A crawfish scuttled in');discover('crawfish');}},
+  {name:'CRAWFISH',thr:30,max:5,n:()=>craws.filter(c=>!c.leaving).length,cost:()=>20+craws.length*5,buy(){const c=makeCraw(true);craws.push(c);toast('A '+CRAW_V[c.v].name+' scuttled in',PC(c.v==='calico'?'#f8d860':'#f0e8d4'));discover(crawDex(c));}},
   {name:'FROG',thr:40,max:4,n:()=>frogs.filter(f=>!f.leaving).length,cost:()=>30,can(){if(!perches.some(p=>!p.occ)){toast('Frogs need a free lily pad or rock to sit on',PC('#f08a6a'));return false;}return true;},
     buy(){frogs.push(new Frog(frogs.length,true));toast(frogs.length>1?'Another frog hopped in':'A frog hopped in!',PC('#a8e070'));discover('frog');sfx('croak',.9);}},
   {name:'KOI',thr:50,get max(){return koiCap();},n:koiCount,cost:()=>40+koiCount()*18,buy(){const av=Object.keys(KOI_T).filter(t=>health>=KOI_T[t]),have=koi.map(k=>k.type),fresh=av.filter(t=>!have.includes(t));
@@ -945,6 +1175,8 @@ const SHOP=[
   {name:'SHUBUNKIN',thr:60,max:4,n:()=>fishes.filter(f=>f.t==='shub'&&!f.leaving).length,cost:()=>40,buy(){fishes.push(makeFish('shub',true));toast('A little shubunkin fry joined the pond - watch it grow',PC('#a8e070'));discover('shubunkin');}},
   {name:'ORFE',thr:60,max:5,n:()=>fishes.filter(f=>f.t==='orfe'&&!f.leaving).length,cost:()=>30,buy(){fishes.push(makeFish('orfe',true));toast('A golden orfe fry joined the pond - watch it grow',PC('#a8e070'));discover('orfe');}},
   {name:'TURTLE',thr:60,max:TURTLE_ADULTS,n:()=>adultTurtles().length,cost:()=>150,buy(){const t=makeTurtle(true);turtles.push(t);const al=t.v==='albino';toast(al?'A rare albino turtle slid into the pond!':'A '+TURTLE_V[t.v].name+' slid into the pond'+(adultTurtles().length>=2&&!babyTurtle()?' - two adults may lay eggs':''),PC(al?'#f8d860':'#a8e070'));discover(turtleDex(t));}},
+  {name:'HERMIT CRAB',thr:20,max:5,n:()=>liveHermits().length,cost:()=>25+liveHermits().length*10,buy(){const v=pickHermV(),h=makeHermit(true,v);hermits.push(h);const V=HERM_V[v];
+    toast(V.rare?'WOW - a rare '+V.name+'!':'A '+V.name+' scuttled in',PC(V.rare?'#f8d860':v==='classic'?'#f0e8d4':'#a8e070'));if(V.rare)sfx('unlock');discover(hermDex(h));}},
   {name:'SALAMANDER',thr:70,max:1,n:()=>lizard&&!lizard.leaving?1:0,cost:()=>LIZ_COST,buy(){lizard=makeLizard(true);toast('A spotted salamander crept in!',PC('#a8e070'));discover('lizard');}},
   {name:'AERATOR',thr:0,max:4,n:()=>S.aer,cost:()=>[60,140,200,260][Math.min(3,S.aer)],buy(){S.aer++;placeAerators();toast('Aerator running - more oxygen');}},
 ];
@@ -1455,7 +1687,7 @@ const TUT=[
   {t:'With no tool selected you can drag to look around, pinch or scroll to zoom, and tap animals to say hello. Tap a tool again to put it away.'},
   {t:'Every creature you meet is added to your JOURNAL. Can you find them all?',r:()=>({x:JB.x-2,y:JB.y-2,w:JB.w+4,h:JB.w+4})},
   {t:'Tap the sun or moon to skip ahead 3 hours. Fireflies come out at night!',r:()=>({x:BTN.x-28,y:BTN.y-2,w:BTN.w+30,h:BTN.h+4})},
-  {t:'Seasons change every 2 days. In spring and summer, adult koi breed - pair the right parents to hatch rare new varieties!',r:()=>({x:SEA_B.x-2,y:SEA_B.y-2,w:SEA_B.w+4,h:SEA_B.h+4})},
+  {t:'Spring and autumn last 20 days, summer and winter 15. In spring and summer, adult koi breed - pair the right parents to hatch rare new varieties!',r:()=>({x:SEA_B.x-2,y:SEA_B.y-2,w:SEA_B.w+4,h:SEA_B.h+4})},
   {t:'Tap your health bar to see your POND RANK. Grow from a puddle to a legendary pond - legend says something amazing happens...',r:()=>({x:HUD.x-2,y:HUD.y-2,w:HUD.w+4,h:HUD.h+4})},
   {t:'That is everything. Enjoy your pond!',done:1}];
 function tutStart(){tut={i:0,t:0,base:{...stat}};TUT[0].go&&TUT[0].go();}
@@ -1548,7 +1780,7 @@ function petAt(wx,wy){
   for(const f of fishes)if(!f.leaving&&Math.hypot(f.x-wx,f.y-wy)<6)return {k:'fish',o:f};
   for(const b of browns)if(!b.out&&b.al>.5&&Math.hypot(b.x-wx,b.y-wy)<6)return {k:'brown',o:b};
   for(const st of striders)if(Math.hypot(st.x-wx,st.y-wy)<5)return {k:'strider',o:st};
-  if(hermit&&!hermit.leaving&&Math.hypot(hermit.x-wx,hermit.y-wy)<6)return {k:'hermit',o:hermit};
+  for(const h of hermits)if(!h.leaving&&Math.hypot(h.x-wx,h.y-wy)<6)return {k:'hermit',o:h};
   for(const t of tads)if(Math.hypot(t.x-wx,t.y-wy)<5)return {k:'tadpole',o:t};
   for(const m of minnows.concat(minnows2))if(Math.hypot(m.x-wx,m.y-wy)<6)return {k:'minnow',o:m};
   return null;}
@@ -1596,20 +1828,23 @@ function petReact(p,ix,iy){const o=p.o,n=quick(o);if(n===0)goalAdd('pet',1);
       break;}}}
 
 // ================= selling koi =================
-const koiPaid=k=>k.paid||60,koiNm=k=>KOI_NAME[k.type]||k.type,koiValue=k=>Math.floor(koiPaid(k)/2)*(k.g>=2?2:1);
+const koiPaid=k=>k.paid||koiWorth(k.type,k.bf,k.gr),koiNm=k=>KOI_NAME[k.type]||k.type,koiValue=k=>Math.floor(koiPaid(k)/2)*(k.g>=2?2:1);
 function koiAt(wx,wy){let best=null,bd=1e9;for(const k of koi){if(k.leaving)continue;const sp=k.spine(),pr=k.prof(),S2=k.s*k.gs();
   for(let i=0;i<sp.length;i++){const d=Math.hypot(sp[i][0]-wx,sp[i][1]-wy)-pr[i]*S2-2.5;if(d<0&&d<bd){bd=d;best=k;}}}return best;}
-const sellCount=()=>koi.filter(k=>!k.leaving).length+craws.filter(c=>!c.leaving).length+turtles.filter(t=>!t.leaving).length+ducks.filter(d=>!d.leaving).length+fishes.filter(f=>!f.leaving).length;
+const sellCount=()=>frogs.filter(f=>!f.leaving).length+liveHermits().length+(lizard&&!lizard.leaving?1:0)+koi.filter(k=>!k.leaving).length+craws.filter(c=>!c.leaving).length+turtles.filter(t=>!t.leaving).length+ducks.filter(d=>!d.leaving).length+fishes.filter(f=>!f.leaving).length;
 function animalAt(wx,wy){const k=koiAt(wx,wy);if(k){const mid=k.spine()[4];return {kind:'koi',o:k,v:koiValue(k),cx:mid[0],cy:mid[1],r:Math.max(7,k.s*k.gs()*15)};}
   for(const f of fishes)if(!f.leaving&&Math.hypot(f.x-wx,f.y-wy)<7)return {kind:'fish',o:f,v:Math.floor((f.paid||40)/2)*(f.g>=2?2:1),cx:f.x,cy:f.y,r:8};
   for(const d of ducks)if(!d.leaving&&d.st!=='fly'&&Math.hypot(d.x-wx,d.y-wy)<8)return {kind:'duck',o:d,v:Math.floor((d.paid||90)/2),cx:d.x,cy:d.y,r:9};
-  for(const t of turtles)if(!t.leaving&&Math.hypot(t.x-wx,t.y-wy)<(t.baby?7:11))return {kind:'turtle',o:t,v:Math.floor((t.paid||150)/2)*(t.v==='albino'?2:1),cx:t.x,cy:t.y,r:t.baby?8:12};
+  for(const t of turtles)if(!t.leaving&&Math.hypot(t.x-wx,t.y-wy)<(t.baby?7:11))return {kind:'turtle',o:t,v:turtleWorth(t),cx:t.x,cy:t.y,r:t.baby?8:12};
+  for(const f of frogs)if(!f.leaving&&Math.hypot(f.x-wx,f.y-3-wy)<8)return {kind:'frog',o:f,v:Math.floor((f.paid||30)/2),cx:f.x,cy:f.y-3,r:8};
+  if(lizard&&!lizard.leaving){const L=lizard;if(Math.hypot(L.x-wx,L.y-wy)<9||Math.hypot(L.x+Math.cos(L.a)*7-wx,L.y+Math.sin(L.a)*7-wy)<6)return {kind:'lizard',o:L,v:Math.floor((L.paid||LIZ_COST)/2),cx:L.x,cy:L.y,r:10};}
+  for(const h of hermits)if(!h.leaving&&Math.hypot(h.x-wx,h.y-wy)<7)return {kind:'hermit',o:h,v:hermWorth(h),cx:h.x,cy:h.y,r:7};
   let best=null,bd=8;for(const c of craws){if(c.leaving)continue;const d=Math.hypot(c.x-wx,c.y-wy);if(d<bd){bd=d;best=c;}}
-  if(best)return {kind:'craw',o:best,v:Math.floor((best.paid||20)/2),cx:best.x,cy:best.y,r:8};return null;}
-function sellAt(wx,wy){const h=animalAt(wx,wy);if(!h){toast('Tap a koi, duck, turtle or crawfish to sell it',PC('#f08a6a'));return;}
-  const o=h.o,v=h.v;o.leaving=.01;S.rip+=v;sfx('buy');ripple(h.cx,h.cy,12,1.2,14);
+  if(best)return {kind:'craw',o:best,v:crawWorth(best),cx:best.x,cy:best.y,r:8};return null;}
+function sellAt(wx,wy){const h=animalAt(wx,wy);if(!h){toast('Tap an animal to sell it (not minnows or bugs)',PC('#f08a6a'));return;}
+  const o=h.o,v=h.v;if(h.kind==='frog')o.leave();else if(h.kind==='hermit'){hermitLeave(o);if(liveHermits().length===0)S.hermWait=rand(90,180);}else o.leaving=.01;S.rip+=v;sfx('buy');ripple(h.cx,h.cy,12,1.2,14);
   if(h.kind==='koi')toast('Sold '+(o.g>=2?'adult ':'young ')+(o.gr?'gin-rin ':'')+(o.bf?'butterfly ':'')+koiNm(o)+' koi for '+v+' ripples',PC('#f8d860'));
-  else toast('Sold the '+(h.kind==='fish'?(h.o.g>=2?'adult ':h.o.g>=1?'young ':'baby ')+FISH_T[h.o.t].name:h.kind==='duck'?'mallard '+(h.o.sex==='m'?'drake':'hen'):h.kind==='turtle'?(h.o.baby?'baby ':'')+(TURTLE_V[h.o.v]||TURTLE_V.painted).name:'crawfish')+' for '+v+' ripples',PC('#f8d860'));
+  else toast('Sold the '+(h.kind==='fish'?(h.o.g>=2?'adult ':h.o.g>=1?'young ':'baby ')+FISH_T[h.o.t].name:h.kind==='duck'?'mallard '+(h.o.sex==='m'?'drake':'hen'):h.kind==='turtle'?(h.o.baby?'baby ':'')+(TURTLE_V[h.o.v]||TURTLE_V.painted).name:h.kind==='frog'?'green frog':h.kind==='lizard'?'spotted salamander':h.kind==='hermit'?(HERM_V[h.o.v]||HERM_V.classic).name:(CRAW_V[h.o.v]||CRAW_V.swamp).name)+' for '+v+' ripples',PC('#f8d860'));
   if(!sellCount()){tool='none';hintT=5;cv.style.cursor='grab';}}
 
 // ================= flies (gnats) that frogs snap up =================
@@ -1630,10 +1865,10 @@ function drawGnats(){const wing=[225,235,245];for(const g of gnats){const sx=g.x
 
 // ================= brown mudminnows: background fish that arrive at very high pond health =================
 let browns=[];
-const brownTarget=h=>h>=95?6:h>=80?4:h>=70?2:0;
+const brownTarget=h=>h>=95?5:h>=80?3:h>=70?1:0;
 function addBrown(){const p=randWater(10);browns.push({x:p[0],y:p[1],a:rand(0,TAU),want:rand(0,TAU),wt:0,v:7,ts:7,ph:rand(0,TAU),al:0,out:false,pause:0,sz:rand(.9,1.15)});}
-function brownEco(){const n=browns.filter(b=>!b.out).length,up=brownTarget(health);
-  if(n<up){addBrown();addBrown();discover('mudminnow');toast(n?'Two more brown mudminnows joined the pond':'A pair of brown mudminnows arrived - the pond is thriving!',PC('#a8e070'));}
+function brownEco(){if(CH.lock.brown)return;const n=browns.filter(b=>!b.out).length,up=brownTarget(health);
+  if(n<up){const k=Math.min(2,up-n);for(let i=0;i<k;i++)addBrown();discover('mudminnow');toast(n?(k>1?'Two more brown mudminnows joined the pond':'Another brown mudminnow joined the pond'):'A brown mudminnow arrived - the pond is thriving!',PC('#a8e070'));}
   else if(health<62&&n>0){for(const b of browns)b.out=true;toast('The mudminnows left - pond health fell below 62',PC('#f08a6a'));}}
 function updBrowns(dt){for(let i=browns.length-1;i>=0;i--){const b=browns[i];b.al=b.out?b.al-dt*.4:Math.min(1,b.al+dt*.4);if(b.out&&b.al<=0){browns.splice(i,1);continue;}
   b.wt-=dt;if(b.wt<0){b.wt=rand(1.5,4);b.want+=rand(-1.4,1.4);b.ts=Math.random()<.2?0:rand(5,10);if(Math.random()<.15)b.ts=24;}
@@ -1660,7 +1895,7 @@ function makeFish(t,spawn,g){const p=randWater(18),f={t,g:g??(spawn?0:2),x:p[0],
 function updFish(dt){for(let i=fishes.length-1;i>=0;i--){const f=fishes[i],T2=FISH_T[f.t];
   if(f.leaving>0){f.leaving+=dt/3;f.al=Math.max(0,1-f.leaving);if(f.leaving>=1){fishes.splice(i,1);continue;}}else f.al=Math.min(1,f.al+dt*.6);
   // growth: fry -> juvenile -> adult, faster in a healthy pond with well-fed fish
-  if(f.g<2&&!f.leaving){const hf=clamp((health-30)/50,0,1),fed=S.hunger<.5?1:.3,b0=Math.floor(f.g);f.g=Math.min(2,f.g+dt*(f.g<1?.0034:.0017)*(.4+.6*hf)*fed);
+  if(f.g<2&&!f.leaving){const hf=clamp((health-30)/50,0,1),fed=S.hunger<.5?1:.3,b0=Math.floor(f.g);f.g=Math.min(2,f.g+dt*(f.g<1?.0034:.0017)*(.4+.6*hf)*fed*CH.grow);
     if(Math.floor(f.g)>b0){goalAdd('grow',1);toast(f.g>=2?'Your '+T2.name+' is now a full-grown adult!':'Your '+T2.name+' grew into a juvenile',PC('#a8e070'));ripple(f.x,f.y,8,1,10);}}
   const gs=lerp(.55,1,clamp(f.g/2,0,1));
   f.wt-=dt;if(f.wt<0){f.wt=rand(1.2,3.5);f.want+=rand(-1.2,1.2);f.ts=rand(T2.sp[0],T2.sp[1])*(.75+.25*gs);if(f.t==='orfe'&&Math.random()<.15)f.ts=26;}
@@ -1672,13 +1907,15 @@ function updFish(dt){for(let i=fishes.length-1;i>=0;i--){const f=fishes[i],T2=FI
   for(const k of koi){const dx=f.x-k.x,dy=f.y-k.y,d=Math.hypot(dx,dy);if(d<14&&d>.1){tx+=dx/d*.9;ty+=dy/d*.9;}}
   if(distAt(f.x+Math.cos(f.a)*12,f.y+Math.sin(f.a)*12)<9){const g=grad(f.x,f.y),gl=Math.hypot(g[0],g[1])||1;tx+=g[0]/gl*2.5;ty+=g[1]/gl*2.5;f.want=Math.atan2(ty,tx);}
   if(f.dart>0){f.dart-=dt;ts=30;}
-  f.a+=clamp(angDiff(Math.atan2(ty,tx),f.a),-2.6,2.6)*dt*2.6;f.v+=(ts-f.v)*Math.min(1,dt*2.2);
+  f.a+=clamp(angDiff(Math.atan2(ty,tx),f.a),-2.6,2.6)*dt*2.6;if(!f.glide)f.v+=(ts-f.v)*Math.min(1,dt*2.2);
   const nx=f.x+Math.cos(f.a)*f.v*dt,ny=f.y+Math.sin(f.a)*f.v*dt;if(distAt(nx,ny)>3){f.x=nx;f.y=ny;}else f.want+=PI*.6;
-  f.ph+=dt*(5+f.v*.45);
+  {const eff=f.dart>0||best||f.v<ts*.6;f.gt=(f.gt??rand(.6,1.5))-dt;if(f.gt<0){f.glide=!f.glide&&!eff&&Math.random()<.7;f.gt=f.glide?rand(.5,1.4):rand(.8,2);}if(eff)f.glide=false;
+   if(f.glide)f.v-=f.v*Math.min(1,dt*.5);{const a0=f.amp??.5;f.amp=a0+((f.glide?.18:clamp(.4+f.v*.03,.4,1.2))-a0)*Math.min(1,dt*4);}}
+  f.ph+=dt*(f.glide?1.6:4+f.v*.5);
   for(let k=food.length-1;k>=0;k--){const q=food[k];if((q.x-f.x)**2+(q.y-f.y)**2<9){food.splice(k,1);eat(.025);ripple(q.x,q.y,4,.9,8);}}}}
 function drawFish(){for(const f of fishes){const T2=FISH_T[f.t],n=T2.w.length,gn=clamp(f.g/2,0,1),gs=lerp(.55,1,gn),young=1-gn,s=T2.seg*f.sz*gs,ca=Math.cos(f.a),sa=Math.sin(f.a),al=f.al*(1-murk*.25),tint=Math.min(.9,(f.t==='orfe'?.1:.1)+murk*.15+f.leaving*.6);
   const tc=c=>c.map((v,j)=>lerp(v,WATER_TINT[j],tint)),pts=[];
-  for(let k=0;k<n;k++){const wig=Math.sin(f.ph-k*.85)*.45*(k/(n-1)),nxp=-sa,nyp=ca;pts.push([f.x-ca*k*s+nxp*wig,f.y-sa*k*s+nyp*wig]);}
+  {const J=ropeJoints(f,n,s,.4),W2=waveSpine(J,f.a,f.ph,(f.amp??.5)*gs*1.1,.85,-.15);for(const q of W2)pts.push([q[0],q[1]]);}
   for(const [px,py] of pts)ell(px+2.2,py+3,1.6,1.2,j=>{if(mask[j]===2)mulI(j,1-.14*al);});
   const [ex,ey]=pts[n-1],tw2=Math.sin(f.ph-n*.85)*.6,tl=lerp(.45,1,gn);
   // tail: forked for the orfe, long flowing ribbons for the shubunkin
@@ -1853,7 +2090,7 @@ function updTads(dt){
   if(frogs.length&&health>=45&&eggs.length<2&&tads.length<10){eggT-=dt;if(eggT<0){eggT=rand(90,160);layEggs();}}
   for(let i=eggs.length-1;i>=0;i--){const e=eggs[i];e.t+=dt;if(e.t>60){eggs.splice(i,1);for(let k=0;k<e.n&&tads.length<16;k++)tads.push({x:e.x+rand(-3,3),y:e.y+rand(-2,2),a:rand(0,TAU),v:0,ph:rand(0,TAU),age:rand(0,.05),hx:e.x,hy:e.y,wt:0,sc:0});
       ripple(e.x,e.y,5,.8,8);discover('tadpole');toast('Tadpoles hatched!',PC('#a8e070'));goalAdd('tadpole',1);}}
-  for(let i=tads.length-1;i>=0;i--){const t=tads[i];t.age+=dt/270;t.ph+=dt*(10+t.v*1.2);t.wt-=dt;t.sc=Math.max(0,t.sc-dt);
+  for(let i=tads.length-1;i>=0;i--){const t=tads[i];t.age+=dt/270*CH.grow;t.ph+=dt*(10+t.v*1.2);t.wt-=dt;t.sc=Math.max(0,t.sc-dt);
     if(t.age>=1){tads.splice(i,1);const g=grad(t.x,t.y),gl=Math.hypot(g[0],g[1])||1,a=Math.atan2(-g[1],-g[0]);froglets.push({x:t.x,y:t.y,a,t:0,hop:0});
       if(!frogletTold){frogletTold=true;toast('A tadpole grew into a froglet and hopped away!',PC('#a8e070'));}continue;}
     if(t.wt<0){t.wt=rand(.6,2);t.a+=rand(-1.4,1.4);t.v=Math.random()<.25?0:rand(3,7);}
@@ -1877,35 +2114,54 @@ function drawFroglets(){for(const f of froglets){const h=Math.sin(f.hop*PI)*(f.h
     for(const [dx,dy,c] of [[0,0,'#5a9a34'],[1,0,'#4a8a2c'],[-1,0,'#4a8a2c'],[0,-1,'#7ab84a'],[-1,1,'#3a6a24'],[1,1,'#3a6a24']])put(x+dx,y+dy,PC(c));put(x-1,y-1,PC('#1a1a10'));put(x+1,y-1,PC('#1a1a10'));}}
 
 // ================= hermit crab: a little visitor that potters along the muddy bank (arrives at health 20, leaves below 10) =================
-let hermit=null;
+// five hermit crab kinds: the shop hands out one at random (the wild visitor is always the classic)
+const HERM_V={
+  classic:{name:'hermit crab',w:40,leg:'#d0582a',legD:'#8a3018',claw:'#f07846',sh1:'#f4cdb4',sh2:'#c4603e',sh3:'#5a2418',pat:'spiral'},
+  strawberry:{name:'strawberry hermit crab',w:25,leg:'#e0283a',legD:'#8a1420',claw:'#ff5060',sh1:'#c8a070',sh2:'#8a5a30',sh3:'#3a220e',pat:'dots',dot:'#fff4f0'},
+  purple:{name:'purple pincher',w:18,leg:'#a05ad0',legD:'#5a2a80',claw:'#d070ff',sh1:'#e8dcc0',sh2:'#8a6a44',sh3:'#3a2a1c',pat:'turban',dot:'#6a4a2a'},
+  bluelegs:{name:'blue-legged hermit crab',w:12,leg:'#2a7ae0',legD:'#143c8a',claw:'#f04a2a',sh1:'#f0f0e8',sh2:'#4a5a6a',sh3:'#1c2430',pat:'stripe'},
+  pearl:{name:'pearl shell hermit crab',w:5,rare:1,leg:'#e8a040',legD:'#9a5a18',claw:'#ffc060',sh1:'#fff4f8',sh2:'#e0c8f0',sh3:'#8a7aa0',pat:'pearl'}};
+const HV_KEYS=Object.keys(HERM_V),hermDex=c=>!c.v||c.v==='classic'?'hermit':'hermit_'+c.v;
+const hermWorth=h=>h.wild?5:Math.floor({classic:24,strawberry:36,purple:44,bluelegs:56,pearl:160}[h.v]||24);
+function pickHermV(){let r=Math.random()*100;for(const k of HV_KEYS){if(r<HERM_V[k].w)return k;r-=HERM_V[k].w;}return 'classic';}
+let hermits=[];
+const liveHermits=()=>hermits.filter(h=>!h.leaving);
+function hermitLeave(c){c.leaving=true;c.tx=c.x<W/2?-14:W+14;c.ty=c.y;c.hide=0;}
 function shoreTarget(near){for(let k=0;k<50;k++){const base=near?Math.atan2((near.y-CY)/RY,(near.x-CX)/RX)+(Math.random()<.5?-1:1)*rand(.08,.3):rand(0,TAU),p=pondPt(base,rand(.99,1.02));if(p[0]>14&&p[0]<W-14&&p[1]>40&&p[1]<H-34&&!uiHit(p[0],p[1]))return p;}return [CX,CY+60];}
-function makeHermit(arrive){const p=shoreTarget(),h={x:p[0],y:p[1],tx:p[0],ty:p[1],a:0,face:rand(0,TAU),st:'walk',t:rand(1,3),hide:0,ph:rand(0,TAU),leaving:false};
+function makeHermit(arrive,v){if(!HERM_V[v])v='classic';const p=shoreTarget(),h={v,x:p[0],y:p[1],tx:p[0],ty:p[1],a:0,face:rand(0,TAU),st:'walk',t:rand(1,3),hide:0,ph:rand(0,TAU),leaving:false};
   if(arrive){h.x=p[0]<W/2?-8:W+8;h.y=p[1];}return h;}
 function updHermit(dt){
-  if(!hermit){if(gameState==='play'&&health>=20){hermit=makeHermit(true);toast('A little hermit crab wandered in!',PC('#a8e070'));discover('hermit');}return;}
-  const c=hermit;c.ph+=dt;c.hide=Math.max(0,c.hide-dt);
-  if(!c.leaving&&health<10){c.leaving=true;c.tx=c.x<W/2?-14:W+14;c.ty=c.y;c.hide=0;toast('The hermit crab left - the pond got too dirty',PC('#f08a6a'));}
+  if(!hermits.length){if(S.hermWait>0){S.hermWait-=dt;return;}if(gameState==='play'&&health>=20){const h=makeHermit(true);h.wild=1;hermits.push(h);toast('A little hermit crab wandered in!',PC('#a8e070'));discover('hermit');}return;}
+  for(const c of hermits.slice())updOneHermit(c,dt);}
+function updOneHermit(c,dt){c.ph+=dt;c.hide=Math.max(0,c.hide-dt);
+  if(!c.leaving&&health<10){hermitLeave(c);toast('A hermit crab left - the pond got too dirty',PC('#f08a6a'));}
   for(const k of koi)if(Math.hypot(k.x-c.x,k.y-c.y)<12&&c.hide<=0&&!c.leaving)c.hide=2.5;
   for(const d of ducks)if(Math.hypot(d.x-c.x,d.y-c.y)<14&&c.hide<=0&&!c.leaving)c.hide=2.5;
   if(c.hide>0)return;
   if(c.st==='pause'){c.t-=dt;if(c.t<0){c.st='walk';const p=shoreTarget(c);c.tx=p[0];c.ty=p[1];}return;}
-  const dx=c.tx-c.x,dy=c.ty-c.y,d=Math.hypot(dx,dy);if(d<1.5){if(c.leaving){hermit=null;return;}c.st='pause';c.t=rand(2,6);return;}
+  const dx=c.tx-c.x,dy=c.ty-c.y,d=Math.hypot(dx,dy);if(d<1.5){if(c.leaving){hermits.splice(hermits.indexOf(c),1);return;}c.st='pause';c.t=rand(2,6);return;}
   const sp=(c.leaving?12:6.5)*dt*(Math.sin(c.ph*9)>-.3?1:.3);c.x+=dx/d*Math.min(d,sp);c.y+=dy/d*Math.min(d,sp);c.a=Math.atan2(dy,dx);
   // crabs walk sideways: the body faces across the direction of travel
   c.face+=angDiff(c.a+PI/2,c.face)*Math.min(1,dt*3);}
-function drawHermit(layer){const c=hermit;if(!c)return;if((layer==='water')!==isWater(c.x,c.y))return;const x=c.x,y=c.y,ca=Math.cos(c.face),sa=Math.sin(c.face),hid=c.hide>0,W2=(lx,ly)=>[x+ca*lx-sa*ly,y+sa*lx+ca*ly];
+function drawHermit(layer){for(const c of hermits)drawOneHermit(c,layer);}
+function drawOneHermit(c,layer){if((layer==='water')!==isWater(c.x,c.y))return;const HV=HERM_V[c.v]||HERM_V.classic;const x=c.x,y=c.y,ca=Math.cos(c.face),sa=Math.sin(c.face),hid=c.hide>0,W2=(lx,ly)=>[x+ca*lx-sa*ly,y+sa*lx+ca*ly];
   const inW=isWater(x,y),tint=inW?Math.min(.8,.42+murk*.25+Math.min(.15,distAt(x,y)*.02)):0,tc=cc=>inW?cc.map((v,j)=>lerp(v,WATER_TINT[j],tint)):cc;
   if(inW)ell(x+2.5,y+3.5,4,2.4,j=>{if(mask[j]===2)mulI(j,.86);});else ell(x+1.5,y+2,4,2.6,j=>mulI(j,.72));
-  const leg=C('#d0582a'),legD=C('#8a3018'),sh1=C('#f4cdb4'),sh2=C('#c4603e'),sh3=C('#5a2418');
+  const leg=C(HV.leg),legD=C(HV.legD),sh1=C(HV.sh1),sh2=C(HV.sh2),sh3=C(HV.sh3),clw=C(HV.claw),dotC=C(HV.dot||HV.sh1);
   if(!hid){const st=Math.sin(c.ph*14);
     for(const sd of [-1,1])for(let k=0;k<3;k++){const off=(k-1)*1.6+(k%2?st:-st)*.6,[lx,ly]=W2(-.5+off,sd*3.2),[fx,fy]=W2(-.5+off*1.2,sd*4.8);mix(lx,ly,tc(leg),.95);mix(fx,fy,tc(legD),.9);}
     // claws in front (one bigger, like real hermit crabs), eyes on stalks
-    {const [a1,b1]=W2(3.2,-1.4),[a2,b2]=W2(4.4,-1.8),[a3,b3]=W2(3.2,1.2);mix(a1,b1,tc(leg),1);mix(a2,b2,tc([240,120,70]),1);put(a2+ca*.8,b2+sa*.8,P(...tc([250,150,90])));mix(a3,b3,tc(leg),.9);
+    {const [a1,b1]=W2(3.2,-1.4),[a2,b2]=W2(4.4,-1.8),[a3,b3]=W2(3.2,1.2);mix(a1,b1,tc(leg),1);mix(a2,b2,tc(clw),1);put(a2+ca*.8,b2+sa*.8,P(...tc(clw.map(q=>Math.min(255,q*1.15)))));mix(a3,b3,tc(leg),.9);
      for(const sd of [-1,1]){const [ex,ey]=W2(3.6,sd*.6);put(ex,ey,P(...tc([20,16,12])));}}}
   // the borrowed shell: a little spiral, lighter on top
   const wob=hid?Math.sin(T*20)*.3*(c.hide>2?1:0):0;
   {const oc=tc([30,16,12]);ell(x-ca*1+wob,y-sa*1,4.3,3.6,j=>mixI(j,oc[0],oc[1],oc[2],inW?.45:.8));}
-  ell(x-ca*1+wob,y-sa*1,3.6,3,(j,xx,yy,nx,ny)=>{const a=Math.atan2(ny,nx),r=Math.hypot(nx,ny),sp=(a/TAU+r*1.6)%1;fb[j]=P(...tc(r>.88?sh3:sp<.3?sh2:(nx+ny<-.5?[255,238,224]:sh1)));});
+  ell(x-ca*1+wob,y-sa*1,3.6,3,(j,xx,yy,nx,ny)=>{const a=Math.atan2(ny,nx),r=Math.hypot(nx,ny),sp=(a/TAU+r*1.6)%1,pt=HV.pat;let col=r>.88?sh3:sp<.3?sh2:(nx+ny<-.5?sh1.map(q=>Math.min(255,q*1.12)):sh1);
+    if(pt==='dots'&&r<.88&&hash(xx*2+1,yy*2)>.72)col=dotC;
+    else if(pt==='turban'&&r<.88&&hash(xx,yy*3+2)>.66)col=dotC;
+    else if(pt==='stripe'&&r<.88)col=((a/TAU*6+r*2+6)|0)%2?sh2:sh1;
+    else if(pt==='pearl'&&r<.88){col=[lerp(sh1[0],sh2[0],.5+.5*Math.sin(a*2+T*1.5)),lerp(sh1[1],sh2[1],.5+.5*Math.sin(a*2+T*1.5+2)),lerp(sh1[2],sh2[2],.5+.5*Math.sin(a*2+T*1.5+4))];if(sp<.12)col=sh2;if(hash(xx+((T*3)|0),yy)>.96)col=[255,255,255];}
+    fb[j]=P(...tc(col));});
   const [px,py]=W2(-2.6,0);put(px,py,P(...tc(sh3)));}
 
 // ================= ducks: a mallard pair that paddles on the surface, dabbles, eats food and algae, and sleeps at night =================
@@ -2039,7 +2295,7 @@ const MBOX={w:330,h:214};
 const HELP=[
  ['THE BASICS',['Keep your pond healthy and it fills with life.','Health goes up with clear water, oxygen, plants,','food and places for animals to hide.','','Earn RIPPLES over time and from goals, then','spend them on plants, rocks and animals.','','The goal card (top left) gives bonus ripples.','Tap it twice to swap for a different goal.']],
  ['TOOLS',['FOOD BAG   tap or hold on the water to feed.','           Leftover food dirties the water!','NET        sweep up leaves and twigs.','PLANT      lily pads, lotus, reeds, iris and more.','ROCK       shelter for fish, on shore or water.','SHOP       buy koi, frogs, turtles and more.','','Put two of the same thing close together to','combine them into a fancier one.']],
- ['SEASONS AND KOI',['Each season lasts 2 days. Tap the season icon','to see what comes next.','','In spring and summer, adult koi may breed and','hatch a fry. The right pair of parents can hatch','a rare new variety - check the KOI journal tab','for which parents to pair up.','','Winter brings snow and ice. Fish eat less.']],
+ ['SEASONS AND KOI',['Spring and autumn last 20 days, summer and','winter 15. Tap the season icon to see more.','','In spring and summer, adult koi may breed and','hatch a fry. The right pair of parents can hatch','a rare new variety - check the KOI journal tab','for which parents to pair up.','','Winter brings snow and ice. Fish eat less.']],
  ['POND RANK',['Tap your health bar to see your pond rank.','Grow from a puddle to a legendary pond.','Each new rank gives ripples, and some raise','how many koi your pond can hold.','','Legend says a perfect pond can turn a golden','koi into a dragon...','','Tip: tap the sun or moon to skip ahead 3 hours.']]];
 function mboxRect(){return {x:Math.round((W-MBOX.w)/2),y:Math.round((H-MBOX.h)/2)+Math.round((1-(1-(1-menuA)**3))*12)};}
 function mboxBtns(){const {x,y}=mboxRect();return {close:{x:x+MBOX.w-17,y:y+5,w:12,h:12},prev:{x:x+10,y:y+MBOX.h-22,w:56,h:14},next:{x:x+MBOX.w-66,y:y+MBOX.h-22,w:56,h:14}};}
@@ -2056,6 +2312,7 @@ function drawMenuBox(){if(!menuBox)return;for(let i=0;i<fb.length;i++)mulI(i,.5)
     if(helpPage>0)smallBtn(B.prev,'BACK',ink);smallBtn(B.next,helpPage<HELP.length-1?'NEXT':'DONE',UI.gold);}
   else if(menuBox==='stats'){text7('POND STATS',x+10,y+8,ink,UI.dk,2);const rows=statRows();
     rows.forEach(([l,v],i)=>{const yy=y+34+i*13;if(i%2===0)rect(x+8,yy-3,MBOX.w-16,13,PC('#241f38'));text7(l,x+14,yy,dim);text7(v,x+MBOX.w-14-tw7(v),yy,v==='SEEN!'?UI.gold:ink);});}
+  else if(menuBox==='cheat')drawCheat(x,y,ink,dim);
   else if(menuBox==='cred'){const ct=(t2,yy,c,sc=1)=>text7(t2,Math.round(x+MBOX.w/2-tw7(t2,sc)/2),yy,c,UI.dk,sc);
     ct('PIXEL POND',y+14,UI.gold,2);ct('A LITTLE POND TO CALL YOUR OWN',y+36,dim);
     ct('CREATED BY',y+60,dim);ct('IZ',y+71,ink,2);ct('GAME DESIGN AND IDEAS',y+96,dim);ct('IZ',y+107,ink);
@@ -2064,7 +2321,147 @@ function drawMenuBox(){if(!menuBox)return;for(let i=0;i<fb.length;i++)mulI(i,.5)
 function menuTap(ix,iy){const {x,y}=mboxRect(),B=mboxBtns(),inb=b=>ix>=b.x-3&&ix<b.x+b.w+3&&iy>=b.y-3&&iy<b.y+b.h+3;
   if(inb(B.close)||ix<x||ix>x+MBOX.w||iy<y||iy>y+MBOX.h){menuBox=null;sfx('close');return;}
   if(menuBox==='help'){if(inb(B.next)){if(helpPage<HELP.length-1){helpPage++;sfx('click');}else{menuBox=null;sfx('close');}return;}if(helpPage>0&&inb(B.prev)){helpPage--;sfx('click');}return;}
+  if(menuBox==='cheat'){cheatTap(ix,iy);return;}
   if(menuBox==='cred'){menuBox=null;sfx('close');}}
+// ================= koi info card: tap a koi with no tool selected =================
+const NICKS=['MOCHI','SUSHI','NORI','YUZU','KIKO','HANA','SORA','TOFU','MISO','UME','BISCUIT','PEBBLE','BEAN','PICKLE','GOLDIE','BUBBLES','DUMPLING','PEACHES','MAPLE','SAKURA',
+  'KOBE','RAMEN','UDON','WASABI','TAKO','KUMO','HOSHI','RIKO','MOMO','POPPY','SUNNY','CLOVER','ZIGGY','BLOSSOM','NEMO','DOT','FLICK','SPLASH','RIPPLE','KOJI','YUKI','AKI','NATSU','HARU','TANUKI','MIKAN','MATCHA','LYCHEE'];
+function koiNick(k){if(!k.nm){const used=[...koi,...turtles,...craws,...hermits].map(q=>q.nm),free=NICKS.filter(n=>!used.includes(n));k.nm=pick(free.length?free:NICKS);}return k.nm;}
+let kSel=null,kSelA=0,kKind='koi';
+const selList=()=>kKind==='koi'?koi:kKind==='turtle'?turtles:kKind==='hermit'?hermits:craws;
+const kCardOn=()=>!!kSel&&gameState==='play'&&!panelOpen&&!journalOpen&&!settingsOpen&&!rankOpen&&!endOpen&&!dragon&&!menuBox&&!confirmBox;
+function kCardRect(){const w=Math.min(W-12,238),h=52;return {x:Math.round((W-w)/2),y:TB.y-h-6+Math.round((1-kSelA)*8),w,h};}
+const kCardX=()=>{const r=kCardRect();return {x:r.x+r.w-15,y:r.y+4,w:11,h:11};};
+function kRarity(t){return KOI_MY[t]!==undefined?['MYTHIC',UI.gold]:KOI_HY[t]!==undefined?['HYBRID',PC('#8fe0d0')]:['CLASSIC',PC('#b8b0d0')];}
+function selectAnimal(o,kind){if(kSel!==o)kSelA=0;kSel=o;kKind=kind;koiNick(o);sfx('click');}
+function animalPick(wx,wy){const k=koiAt(wx,wy);if(k)return [k,'koi'];
+  for(const t of turtles)if(!t.leaving&&Math.hypot(t.x-wx,t.y-wy)<(t.baby?7:12)*((TURTLE_V[t.v]||{}).sz||1))return [t,'turtle'];
+  for(const h of hermits)if(!h.leaving&&Math.hypot(h.x-wx,h.y-wy)<6)return [h,'hermit'];
+  let best=null,bd=8;for(const c of craws){if(c.leaving)continue;const d=Math.hypot(c.x-wx,c.y-wy);if(d<bd){bd=d;best=c;}}return best?[best,'craw']:null;}
+// one card layout for every animal: rows of [text,color] pairs
+function cardInfo(){const k=kSel,ink=PC('#f0e8d4'),dim=PC('#9a94b0'),gold=UI.gold,grn=PC('#a8e070'),red=PC('#f08a6a');
+  if(kKind==='koi'){const stg=k.g>=2?'ADULT':k.g>=1?'JUVENILE':'FRY',fed=S.hunger<.5;const tr=[k.bred?'POND BRED':'FROM SHOP'];if(k.gr)tr.push('GIN-RIN');if(k.bf)tr.push('BUTTERFLY');
+    return {sp:(KOI_NAME[k.type]||k.type).toUpperCase(),stage:stg,pct:clamp(k.g/2,0,1),rar:kRarity(k.type),size:Math.round(k.s*k.gs()*58),val:koiValue(k),mood:[fed?'FED':'HUNGRY',fed?grn:red],note:tr.join(' - '),dex:'koi_'+k.type,bf:k.bf,gr:k.gr};}
+  if(kKind==='turtle'){const V=TURTLE_V[k.v]||TURTLE_V.painted,sz={musk:12,spotted:11,snapping:42,softshell:34,mossback:60}[k.v]||(V.myth?36:24);
+    const mood=k.t2>0||k.hide>0?['HIDING',dim]:k.dep<.4?['BASKING',gold]:['SWIMMING',PC('#90c8f8')];
+    return {sp:V.name.toUpperCase(),stage:k.baby?'BABY':'ADULT',pct:k.baby?.35:1,rar:V.myth?['MYTHIC',gold]:k.v==='albino'?['RARE',PC('#f4b0c0')]:['TURTLE',PC('#b8b0d0')],size:Math.round(sz*(k.baby?.4:1)),val:turtleWorth(k),mood,
+      note:(k.hatched?'HATCHED IN YOUR POND':'FROM THE SHOP')+(V.myth?' - GLOWS':''),dex:turtleDex(k)};}
+  if(kKind==='hermit'){const V=HERM_V[k.v]||HERM_V.classic,mood=k.leaving?['LEAVING',PC('#f08a6a')]:k.hide>0?['IN ITS SHELL',PC('#9a94b0')]:k.st==='pause'?['RESTING',PC('#9a94b0')]:['WANDERING',PC('#a8e070')];
+    return {sp:V.name.toUpperCase(),stage:'ADULT',pct:1,rar:V.rare?['VERY RARE',UI.gold]:k.v==='classic'?['COMMON',PC('#b8b0d0')]:['UNCOMMON',PC('#8fe0d0')],size:V.rare?5:4,val:hermWorth(k),mood,
+      note:k.wild?'WANDERED IN BY ITSELF':'FROM THE SHOP',dex:hermDex(k)};}
+  const V=CRAW_V[k.v]||CRAW_V.swamp,mood=k.st==='flee'?['STARTLED',red]:k.st==='claws'?['CLAWS UP',gold]:k.st==='pause'?['RESTING',dim]:['FORAGING',grn];
+  return {sp:V.name.toUpperCase(),stage:'ADULT',pct:1,rar:V.myth?['MYTHIC',gold]:k.v==='calico'?['RARE',PC('#d0a0f0')]:['CRAWFISH',PC('#b8b0d0')],size:Math.round(k.sc*(V.sz?1:1)*7),val:crawWorth(k),mood,
+    note:V.myth?'A MYTHICAL VISITOR':'TIDIES THE POND FLOOR',dex:crawDex(k)};}
+function drawKoiCard(){if(!kCardOn())return;const r=kCardRect(),ink=PC('#f0e8d4'),dim=PC('#9a94b0'),I=cardInfo();
+  panel(r.x,r.y,r.w,r.h,false);rect(r.x+2,r.y+2,r.w-4,r.h-4,PC('#2a2540'));rect(r.x+2,r.y+2,r.w-4,1,UI.hi);
+  const sand=kKind==='craw'||kKind==='hermit';rect(r.x+5,r.y+5,36,r.h-10,PC(sand?'#3a3226':'#1c3a3a'));rect(r.x+5,r.y+5,36,1,PC(sand?'#54482e':'#2c5450'));
+  {const c=kCardX(),cx=c.x+2,cy=c.y+2;for(let q=0;q<7;q++){put(cx+q,cy+q,dim);put(cx+6-q,cy+q,dim);}}
+  const tx=r.x+47,nm=koiNick(kSel);let sp=I.sp;while(sp.length>2&&tw7(nm)+6+tw7(sp)>r.w-66)sp=sp.slice(0,-1);if(sp!==I.sp)sp=sp.trimEnd()+'.';
+  text7(nm,tx,r.y+6,UI.gold,UI.dk);text7(sp,tx+tw7(nm)+6,r.y+6,ink,UI.dk);
+  const pct=Math.round(I.pct*100);text7(I.stage,tx,r.y+17,ink);const bx=tx+52,bw=46;rect(bx,r.y+18,bw,5,PC('#1a1728'));rect(bx,r.y+18,Math.round(bw*pct/100),5,pct>=100?PC('#a8e070'):PC('#f8b070'));text7(pct+'%',bx+bw+4,r.y+17,dim);
+  text7(I.rar[0],r.x+r.w-8-tw7(I.rar[0]),r.y+17,I.rar[1]);
+  text7('SIZE '+I.size+'CM',tx,r.y+28,ink);if(I.val!=='-')text7('VALUE '+I.val,tx+70,r.y+28,ink);text7(I.mood[0],r.x+r.w-8-tw7(I.mood[0]),r.y+28,I.mood[1]);
+  text7(I.note,tx,r.y+39,dim);}
+function drawKoiCardHD(g){if(!kCardOn())return;const I=cardInfo(),b=DEX.find(q=>q.k===I.dex);if(!b)return;
+  const e=kKind==='koi'?Object.assign({},b,{k:b.k+(I.bf?'_bf':'')+(I.gr?'_gr':''),bf:!!I.bf,gr:!!I.gr}):b;const r=kCardRect(),sc=g.canvas.width/W,ic=hdIcon(e,true);
+  g.save();g.imageSmoothingEnabled=false;g.drawImage(ic,Math.round((r.x+5)*sc),Math.round((r.y+6)*sc),Math.round(36*sc),Math.round(38*sc));g.restore();}
+function drawKoiMark(){if(!kCardOn())return;const k=kSel;let mx,my;if(kKind==='koi'){const m=k.spine()[3];mx=m[0];my=m[1]-9*k.s*k.gs()-6;}else if(kKind==='turtle'){mx=k.x;my=k.y-(k.baby?8:13)*((TURTLE_V[k.v]||{}).sz||1)-4;}else if(kKind==='hermit'){mx=k.x;my=k.y-8;}else{mx=k.x;my=k.y-9;}
+  const b=Math.round(Math.sin(T*6)*1.5),y=Math.round(my+b),x=Math.round(mx),c=PC('#f8d860'),d=PC('#3a2a10');
+  for(let q=0;q<4;q++)for(let w=-3+q;w<=3-q;w++){put(x+w,y+q,c);}for(let w=-4;w<=4;w++)put(x+w,y-1,d);put(x-4,y,d);put(x+4,y,d);}
+function kCardTap(ix,iy){if(!kCardOn())return false;const r=kCardRect();if(ix<r.x||ix>=r.x+r.w||iy<r.y||iy>=r.y+r.h)return false;
+  const c=kCardX();if(ix>=c.x-4&&ix<c.x+c.w+4&&iy>=c.y-4&&iy<c.y+c.h+4){kSel=null;sfx('close');}return true;}
+// ================= cheat menu ("=" key): fine-tune everything =================
+const CH={grow:1,spd:1,nocap:0,lock:{},ff:null},CH_GROW=[1,2,5,10,25,100],CH_SPD=[1,2,4,8],CH_HP=[null,0,25,50,75,100];
+let cheatPg=0,cheatKoi=0;
+const liveN=a=>a.filter(o=>!o.leaving).length,lastLive=a=>{for(let i=a.length-1;i>=0;i--)if(!a[i].leaving)return a[i];return null;};
+const goAway=o=>{if(!o)return;if(o.leave)o.leave();else o.leaving=.01;};
+const cyc=(arr,v,d)=>arr[(arr.indexOf(v)+d+arr.length)%arr.length];
+function cheatFish(t,d){if(d>0){fishes.push(makeFish(t,true));discover(t==='shub'?'shubunkin':'orfe');}else goAway(lastLive(fishes.filter(f=>f.t===t)));}
+function cheatRows(){const KT=Object.keys(KOI_ALL),kt=KT[cheatKoi%KT.length];
+  if(cheatPg===0)return {t:'ANIMALS',cols:2,rows:[
+    {l:'KOI',v:()=>koiCount(),f:d=>{if(d>0){const t=pick(Object.keys(KOI_T)),k=new Koi(t,true);koi.push(k);discover('koi_'+t);}else goAway(lastLive(koi));}},
+    {l:'FROG',v:()=>liveN(frogs),f:d=>{if(d>0){frogs.push(new Frog(frogs.length,true));discover('frog');}else goAway(lastLive(frogs));}},
+    {l:'CRAWFISH',v:()=>liveN(craws),f:d=>{if(d>0){const c=makeCraw(true);craws.push(c);discover(crawDex(c));}else goAway(lastLive(craws));}},
+    {l:'DUCK',v:()=>liveN(ducks),f:d=>{if(d>0){const l=lastLive(ducks);ducks.push(makeDuck(true,l&&l.sex==='m'?'f':'m'));discover('duck');}else goAway(lastLive(ducks));}},
+    {l:'TURTLE',v:()=>liveN(turtles),f:d=>{if(d>0){const t=makeTurtle(true);turtles.push(t);discover(turtleDex(t));}else goAway(lastLive(turtles));}},
+    {l:'SHUBUNKIN',v:()=>liveN(fishes.filter(f=>f.t==='shub')),f:d=>cheatFish('shub',d)},
+    {l:'ORFE',v:()=>liveN(fishes.filter(f=>f.t==='orfe')),f:d=>cheatFish('orfe',d)},
+    {l:'SALAMANDER',v:()=>lizard&&!lizard.leaving?1:0,f:d=>{if(d>0&&!(lizard&&!lizard.leaving)){lizard=makeLizard(true);discover('lizard');}else if(d<0&&lizard)lizard.leaving=.01;}},
+    {l:'MINNOWS',v:()=>minnows.length,f:d=>{CH.lock.min=1;for(let k=0;k<5;k++){if(d>0)addMinnow();else minnows.pop();}}},
+    {l:'STRIDERS',v:()=>striders.length,f:d=>{CH.lock.str=1;if(d>0)addStrider();else striders.pop();}},
+    {l:'DRAGONFLY',v:()=>liveN(flies),f:d=>{CH.lock.fly=1;if(d>0){flies.push(new Fly(pick(FLYC),true));discover('dragonfly');}else goAway(lastLive(flies));}},
+    {l:'TADPOLES',v:()=>tads.length,f:d=>{if(d>0){const p=shallowSpot()||randWater(6);for(let k=0;k<3;k++)tads.push({x:p[0]+rand(-3,3),y:p[1]+rand(-2,2),a:rand(0,TAU),v:0,ph:rand(0,TAU),age:0,hx:p[0],hy:p[1],wt:0,sc:0});discover('tadpole');}else tads.splice(-3);}},
+    {l:'AERATORS',v:()=>S.aer,f:d=>{S.aer=clamp(S.aer+d,0,4);placeAerators();}},
+    {l:'KOI LIMIT',v:()=>CH.nocap?'OFF':koiCap(),f:()=>{CH.nocap=CH.nocap?0:1;}}]};
+  if(cheatPg===1)return spawnRows();
+  if(cheatPg===2)return {t:'KOI AND GROWTH',cols:1,rows:[
+    {l:KOI_MY[kt]!==undefined?'PICK KOI  MYTHIC':'PICK KOI',v:()=>(KOI_MY[kt]!==undefined?'* ':'')+(KOI_NAME[kt]||kt).toUpperCase(),w:132,f:d=>{cheatKoi=(cheatKoi+d+KT.length)%KT.length;}},
+    {l:'ADD THAT KOI',b:'FRY',f:()=>{const k=new Koi(kt,true);koi.push(k);discover('koi_'+kt);toast('Added a '+(KOI_NAME[kt]||kt)+' fry',PC('#f8d860'));},b2:'ADULT',f2:()=>{const k=new Koi(kt,false,2);koi.push(k);discover('koi_'+kt);toast('Added an adult '+(KOI_NAME[kt]||kt),PC('#f8d860'));}},
+    {l:'GROW ALL TO ADULT',b:'GROW',f:()=>{let n=0;for(const k of koi)if(!k.leaving&&k.g<2){k.g=2;n++;}for(const f of fishes)if(!f.leaving&&f.g<2){f.g=2;n++;}for(const t of turtles)if(t.baby){t.baby=false;n++;}for(const t of tads)t.age=.999;goalAdd('grow',n);toast(n?n+' animals grew up!':'Everyone is already full size',PC('#a8e070'));}},
+    {l:'GROWTH SPEED',v:()=>'x'+CH.grow,f:d=>{CH.grow=cyc(CH_GROW,CH.grow,d);}},
+    {l:'BREED KOI NOW',b:'BREED',f:()=>{const st=breedState();if(st!=='READY'){toast('Breeding: '+st.toLowerCase(),PC('#f08a6a'));return;}S.breedT=0;toast('Two koi are courting...',PC('#f8b070'));}},
+    {l:'UNLOCK KOI JOURNAL',b:'ALL',f:()=>{for(const t of KT)discover('koi_'+t);toast('Every koi is now in your journal',PC('#f8d860'));}}]};
+  return {t:'POND AND TIME',cols:1,rows:[
+    {l:'RIPPLES',v:()=>Math.floor(S.rip),w:60,f:d=>{S.rip=Math.max(0,S.rip+d*1000);}},
+    {l:'LOCK HEALTH',v:()=>forceH===null?'OFF':forceH,f:d=>{forceH=cyc(CH_HP,forceH,d);}},
+    {l:'PERFECT WATER',b:'CLEAN',f:()=>{S.C=1;S.O=1;S.waste=0;S.hunger=0;leaves.length=0;floaters.length=0;food.length=0;toast('Crystal clear water!',PC('#90c8f8'));}},
+    {l:'GAME SPEED',v:()=>'x'+CH.spd,f:d=>{CH.spd=cyc(CH_SPD,CH.spd,d);}},
+    {l:'SKIP TO MORNING',b:'NEXT DAY',f:()=>{newDay();hour=7;}},
+    {l:'SEASON: '+SEA_NAME[season],b:'NEXT',f:()=>{const s0=season;for(let k=0;k<30&&seasonOf(S.day)===s0;k++)newDay();hour=7;}},
+    {l:'RAIN',v:()=>rainTarget>0?'ON':'OFF',f:()=>{if(rainTarget>0){rainTarget=0;rainBase=0;}else{rainTarget=rainBase=.8;}}}]};}
+const CH_PAGES=4,CH_RH=19;
+function cheatLayout(){const {x,y}=mboxRect(),pg=cheatRows(),cw=Math.floor((MBOX.w-20)/pg.cols),out=[];
+  pg.rows.forEach((r,i)=>{const c=Math.floor(i/7),k=i%7,cx=x+10+c*cw,ry=y+32+k*CH_RH,right=cx+cw-(pg.cols>1&&c===0?8:2),o={r,cx,ry,right};
+    if(r.b){o.bs=[];let rx=right;const labs=[r.b,r.b2,r.b3,r.b4].filter(Boolean),fs=[r.f,r.f2,r.f3,r.f4];for(let q=labs.length-1;q>=0;q--){const bw=tw7(labs[q])+12;rx-=bw;o.bs.unshift({x:rx,y:ry,w:bw,h:13,lab:labs[q],f:fs[q]});rx-=4;}}
+    else{const vw=r.w||(pg.cols>1?24:44);o.plus={x:right-13,y:ry,w:13,h:13};o.val={x:right-13-vw,w:vw};o.minus={x:right-13-vw-13,y:ry,w:13,h:13};}
+    out.push(o);});return {pg,out};}
+function drawCheat(x,y,ink,dim){const {pg,out}=cheatLayout(),B=mboxBtns();text7('CHEATS',x+10,y+8,UI.gold,UI.dk,2);text7(pg.t,x+MBOX.w-26-tw7(pg.t),y+11,ink,UI.dk);
+  for(const o of out){const r=o.r;if((out.indexOf(o)%7)%2===0)rect(o.cx-2,o.ry-3,o.right-o.cx+4,CH_RH,PC('#241f38'));text7(r.l,o.cx+2,o.ry+3,dim);
+    if(o.bs){for(const b of o.bs)smallBtn(b,b.lab,UI.gold);}
+    else{smallBtn(o.minus,'-',ink);smallBtn(o.plus,'+',ink);let v=String(r.v()),vc=ink;if(v.startsWith('* ')){v=v.slice(2);vc=UI.gold;}text7(v,o.val.x+Math.round((o.val.w-tw7(v))/2),o.ry+3,vc);}}
+  const pn=(cheatPg+1)+'/'+CH_PAGES;text7(pn,x+MBOX.w/2-tw7(pn)/2|0,y+MBOX.h-19,dim);smallBtn(B.prev,'BACK',ink);smallBtn(B.next,'NEXT',ink);}
+function cheatTap(ix,iy){{const r=mboxRect(),onCB=ix>=CB.x-3&&ix<CB.x+CB.w+3&&iy>=CB.y-3&&iy<CB.y+CB.h+2;if(onCB||ix<r.x||ix>=r.x+MBOX.w||iy<r.y||iy>=r.y+MBOX.h){menuBox=null;sfx('close');return;}}const B=mboxBtns(),hit=b=>b&&ix>=b.x-2&&ix<b.x+b.w+2&&iy>=b.y-3&&iy<b.y+b.h+3;
+  if(hit(B.next)){cheatPg=(cheatPg+1)%CH_PAGES;sfx('click');return;}if(hit(B.prev)){cheatPg=(cheatPg+CH_PAGES-1)%CH_PAGES;sfx('click');return;}
+  for(const o of cheatLayout().out){const r=o.r;
+    if(o.bs)for(const b of o.bs)if(hit(b)){b.f();sfx('buy');return;}
+    if(hit(o.minus)){r.f(-1);sfx('click');return;}if(hit(o.plus)){r.f(1);sfx('click');return;}}}
+// spawner: every species in the journal, every turtle and every koi variety
+let spwI=0,spwAdult=1;
+function heronIn(){if(heron)return false;const sp=heronSpot()||pondPt(rand(0,TAU),1.04);const side=sp[0]<W/2?-1:1;
+  heron={x:side<0?-20:W+20,y:sp[1]-40,tx:sp[0],ty:sp[1],h:40,st:'in',t:0,face:CX>sp[0]?1:-1,strikeT:rand(4,7),s:0,ate:0,ph:0};sfx('flap');discover('heron');return true;}
+function spawnList(){const L=[],live=a=>a.filter(o=>!o.leaving).length;
+  const W1=(n,g,add,cnt,clr)=>L.push({n,g,add,cnt,clr});
+  W1('MINNOW','WILD',()=>{CH.lock.min=1;addMinnow();discover('minnow');},()=>minnows.length,()=>{minnows.length=0;});
+  W1('MUDMINNOW','WILD',()=>{CH.lock.brown=1;addBrown();discover('mudminnow');},()=>browns.filter(b=>!b.out).length,()=>{for(const b of browns)b.out=true;});
+  W1('WATER STRIDER','WILD',()=>{CH.lock.str=1;addStrider();discover('strider');},()=>striders.length,()=>{striders.length=0;});
+  W1('POND MIDGE','WILD',()=>{const p=gnatSpawn();gnats.push({x:p[0],y:p[1],h:rand(6,13),vx:0,vy:0,tx:p[0],ty:p[1],tt:0,life:rand(60,100),ph:rand(0,TAU)});discover('fly');},()=>gnats.length,()=>{gnats.length=0;});
+  W1('FIREFLY','WILD',()=>{CH.ff=Math.min(24,(CH.ff??Math.round(ffOn))+1);ffShown=CH.ff;discover('firefly');if(nightAmt<.5)toast('Fireflies only glow at night',PC('#90c8f8'));},()=>CH.ff??Math.round(ffOn),()=>{CH.ff=0;});
+  W1('DRAGONFLY','WILD',()=>{CH.lock.fly=1;flies.push(new Fly(pick(FLYC),true));discover('dragonfly');},()=>live(flies),()=>{for(const f of flies)if(!f.leaving)f.leave();});
+  for(const v of CV_KEYS)W1((CRAW_V[v].myth?'* ':'')+CRAW_V[v].name.toUpperCase(),'WILD',()=>{const c=makeCraw(true,v);if(CRAW_V[v].myth)c.paid=200;craws.push(c);discover(crawDex(c));},()=>live(craws.filter(c=>c.v===v)),()=>{for(const c of craws)if(c.v===v)c.leaving=c.leaving||.01;});
+  for(const v of HV_KEYS)W1(HERM_V[v].name.toUpperCase(),'WILD',()=>{const h=makeHermit(true,v);hermits.push(h);discover(hermDex(h));},()=>liveHermits().filter(h=>h.v===v).length,()=>{for(const h of hermits)if(h.v===v&&!h.leaving)hermitLeave(h);});
+  W1('GREEN FROG','WILD',()=>{frogs.push(new Frog(frogs.length,true));discover('frog');},()=>live(frogs),()=>{for(const f of frogs)if(!f.leaving)f.leave();});
+  W1('TADPOLE','WILD',()=>{const p=shallowSpot()||randWater(6);tads.push({x:p[0],y:p[1],a:rand(0,TAU),v:0,ph:rand(0,TAU),age:spwAdult?.8:0,hx:p[0],hy:p[1],wt:0,sc:0});discover('tadpole');},()=>tads.length,()=>{tads.length=0;});
+  W1('SHUBUNKIN','WILD',()=>{fishes.push(makeFish('shub',true,spwAdult?2:0));discover('shubunkin');},()=>live(fishes.filter(f=>f.t==='shub')),()=>{for(const f of fishes)if(f.t==='shub')f.leaving=f.leaving||.01;});
+  W1('GOLDEN ORFE','WILD',()=>{fishes.push(makeFish('orfe',true,spwAdult?2:0));discover('orfe');},()=>live(fishes.filter(f=>f.t==='orfe')),()=>{for(const f of fishes)if(f.t==='orfe')f.leaving=f.leaving||.01;});
+  W1('MALLARD DRAKE','WILD',()=>{ducks.push(makeDuck(true,'m'));discover('duck');},()=>live(ducks.filter(d=>d.sex==='m')),()=>{for(const d of ducks)if(d.sex==='m')d.leaving=d.leaving||.01;});
+  W1('MALLARD HEN','WILD',()=>{ducks.push(makeDuck(true,'f'));discover('duck');},()=>live(ducks.filter(d=>d.sex==='f')),()=>{for(const d of ducks)if(d.sex==='f')d.leaving=d.leaving||.01;});
+  W1('SALAMANDER','WILD',()=>{if(lizard&&!lizard.leaving)return false;lizard=makeLizard(true);discover('lizard');},()=>lizard&&!lizard.leaving?1:0,()=>{if(lizard)lizard.leaving=lizard.leaving||.01;});
+  W1('GREAT BLUE HERON','WILD',heronIn,()=>heron?1:0,()=>{heron=null;});
+  W1('DRAGON KOI (EVENT)','WILD',()=>{if(dragon)return false;menuBox=null;startDragon();},()=>dragon?1:0,()=>{});
+  for(const v of Object.keys(TURTLE_V))W1((TURTLE_V[v].myth?'* ':'')+(TURTLE_V[v].name||v).toUpperCase(),'TURTLE',()=>{const t=makeTurtle(true,v);if(!spwAdult)t.baby=true;turtles.push(t);discover(turtleDex(t));},()=>live(turtles.filter(t=>t.v===v)),()=>{for(const t of turtles)if(t.v===v)t.leaving=t.leaving||.01;});
+  for(const t of Object.keys(KOI_ALL)){const my=KOI_MY[t]!==undefined;W1((KOI_NAME[t]||t).toUpperCase(),my?'MYTHIC':KOI_HY[t]!==undefined?'HYBRID':'KOI',
+    ()=>{koi.push(new Koi(t,!spwAdult,spwAdult?2:0));discover('koi_'+t);},()=>live(koi.filter(k=>k.type===t)),()=>{for(const k of koi)if(k.type===t)k.leaving=k.leaving||.01;});}
+  return L;}
+function spawnRows(){const L=spawnList();spwI=(spwI+L.length)%L.length;const e=L[spwI];
+  const jump=g=>{const i=L.findIndex(q=>q.g===g);if(i>=0)spwI=i;};
+  const go=n=>{let k=0;for(;k<n;k++)if(e.add()===false)break;const nn=e.n.replace('* ','').toLowerCase();if(k)toast(k>1?'Spawned '+k+' x '+nn:'Spawned '+nn,PC('#a8e070'));else toast('There can only be one '+e.n.toLowerCase(),PC('#f08a6a'));};
+  return {t:'SPAWNER',cols:1,rows:[
+    {l:e.g+'  '+(spwI+1)+'/'+L.length,v:()=>(e.g==='MYTHIC'?'* ':'')+e.n,w:150,f:d=>{spwI+=d;}},
+    {l:'JUMP TO',b:'WILD',f:()=>jump('WILD'),b2:'KOI',f2:()=>jump('KOI'),b3:'MYTHIC',f3:()=>jump('MYTHIC'),b4:'TURTLE',f4:()=>jump('TURTLE')},
+    {l:'IN POND NOW',v:()=>e.cnt(),f:d=>{if(d>0)go(1);else e.clr();}},
+    {l:'SPAWN',b:'X1',f:()=>go(1),b2:'X5',f2:()=>go(5),b3:'X10',f3:()=>go(10)},
+    {l:'SPAWN AS',v:()=>spwAdult?'ADULT':'BABY',f:()=>{spwAdult^=1;}},
+    {l:'REMOVE ALL OF THEM',b:'CLEAR',f:()=>{e.clr();toast('Cleared '+e.n.toLowerCase(),PC('#f08a6a'));}}]};}
 function openMenu(k){settingsOpen=false;menuBox=k;menuA=0;helpPage=0;sfx('open');}
 function titleTap(p){if(confirmBox){confirmTap(p.x,p.y);return;}if(menuBox){menuTap(p.x,p.y);return;}if(settingsOpen){settingsTap(p.x,p.y);return;}
   const inB=(b,pd)=>p.x>=b.x-pd&&p.x<b.x+b.w+pd&&p.y>=b.y-pd&&p.y<b.y+b.h+pd;
@@ -2205,6 +2602,8 @@ function tapInner(ix,iy){
   if(journalOpen){journalTap(ix,iy);return;}
   if(panelOpen){panelTap(ix,iy);return;}
   if(ix>=JB.x-4&&iy>=JB.y-4){openJournal();return;}
+  if(ix>=CB.x-3&&ix<CB.x+CB.w+3&&iy>=CB.y-3&&iy<CB.y+CB.h+2){openMenu('cheat');cheatPg=0;return;}
+  if(kCardTap(ix,iy))return true;
   if(ix>=SEA_B.x-3&&ix<SPK.x-2&&iy<=SEA_B.y+SEA_B.h+6){seasonInfo();return;}
   if(ix<HUD.x+HUD.w+2&&iy<HUD.y+HUD.h+2){rankOpen=true;panelOpen=false;journalOpen=false;sfx('open');return;}
   if(ix>=SPK.x-3&&ix<SPK.x+SPK.w+2&&iy<=SPK.y+SPK.h+6){settingsOpen=true;panelOpen=false;journalOpen=false;sfx('open');return;}
@@ -2225,6 +2624,7 @@ function tapInner(ix,iy){
   if(tool==='remove'){removeAt(ix,iy);return;}
   if(tool==='sell'){sellAt(ix,iy);return;}
   if(tool==='none'){
+    {const pk=animalPick(ix,iy);if(pk){selectAnimal(pk[0],pk[1]);ripple(ix,iy,6,1,10);return true;}kSel=null;}
     const pet=petAt(ix,iy);if(pet){petReact(pet,ix,iy);return true;}
     if(m===2){ripple(ix,iy,5,1,10);sfx('plop',.35);for(const c of craws)if(Math.hypot(c.x-ix,c.y-iy)<30)crawFlee(c);for(const st of striders)if(Math.hypot(st.x-ix,st.y-iy)<25){st.t=0;}}else startleLand(ix,iy);
   }else if(tool==='feed'){
@@ -2323,7 +2723,7 @@ function updCam(dt){if(Math.abs(cam.tz-cam.z)>.001&&!pinch){cam.z+=(cam.tz-cam.z
 function applyCam(){if(cam.z<1.001)return;worldBuf.set(fb);const z=cam.z,ox=cam.x-W/2/z,oy=cam.y-H/2/z;
   const xs=new Int32Array(W);for(let x=0;x<W;x++)xs[x]=clamp(Math.floor(ox+(x+.5)/z),0,W-1);
   for(let y=0;y<H;y++){const wy=clamp(Math.floor(oy+(y+.5)/z),0,H-1)*W,row=y*W;for(let x=0;x<W;x++)fb[row+x]=worldBuf[wy+xs[x]];}}
-function uiHit(ix,iy){return !!confirmBox||!!menuBox||settingsOpen||rankOpen||endOpen||!!dragon||(tut&&tut.card&&ix>=tut.card.x&&ix<tut.card.x+tut.card.w&&iy>=tut.card.y&&iy<tut.card.y+tut.card.h)||((tool==='remove'||tool==='sell')&&iy>=REMOVE_CHIP.y-2&&ix<REMOVE_CHIP.x+REMOVE_CHIP.w)||(tool==='plant'&&iy>=TB.y-24&&ix<TB.x+PLANT_KINDS.length*20)||(tool==='lantern'&&iy>=TB.y-24&&ix<TB.x+DECOR_KINDS.length*20)||journalOpen||panelOpen||(ix>=JB.x-4&&iy>=JB.y-4)||(ix>=SEA_B.x-3&&iy<=SPK.y+SPK.h+6)||(ix<HUD.x+HUD.w+4&&iy<HUD.y+HUD.h+4)||(S.goal&&ix<GOAL_BOX.x+GOAL_BOX.w+2&&iy<GOAL_BOX.y+GOAL_BOX.h+2)||(iy>=TB.y-3&&ix<TB.x+TOOLS.length*TB.s+2);}
+function uiHit(ix,iy){if(gameState==='play'&&!journalOpen&&!panelOpen&&ix>=CB.x-3&&ix<CB.x+CB.w+3&&iy>=CB.y-3&&iy<CB.y+CB.h+2)return true;if(kCardOn()){const r=kCardRect();if(ix>=r.x&&ix<r.x+r.w&&iy>=r.y&&iy<r.y+r.h)return true;}return !!confirmBox||!!menuBox||settingsOpen||rankOpen||endOpen||!!dragon||(tut&&tut.card&&ix>=tut.card.x&&ix<tut.card.x+tut.card.w&&iy>=tut.card.y&&iy<tut.card.y+tut.card.h)||((tool==='remove'||tool==='sell')&&iy>=REMOVE_CHIP.y-2&&ix<REMOVE_CHIP.x+REMOVE_CHIP.w)||(tool==='plant'&&iy>=TB.y-24&&ix<TB.x+PLANT_KINDS.length*20)||(tool==='lantern'&&iy>=TB.y-24&&ix<TB.x+DECOR_KINDS.length*20)||journalOpen||panelOpen||(ix>=JB.x-4&&iy>=JB.y-4)||(ix>=SEA_B.x-3&&iy<=SPK.y+SPK.h+6)||(ix<HUD.x+HUD.w+4&&iy<HUD.y+HUD.h+4)||(S.goal&&ix<GOAL_BOX.x+GOAL_BOX.w+2&&iy<GOAL_BOX.y+GOAL_BOX.h+2)||(iy>=TB.y-3&&ix<TB.x+TOOLS.length*TB.s+2);}
 const ptrs=new Map();let drag=null,pinch=null,lastTap=null;
 const toInt=e=>{const r=cv.getBoundingClientRect();return {x:(e.clientX-r.left)/r.width*W,y:(e.clientY-r.top)/r.height*H};};
 cv.addEventListener('pointerdown',e=>{audioInit();if(gameState!=='play'){const p=toInt(e);if(gameState==='title')titleTap(p);return;}try{cv.setPointerCapture(e.pointerId);}catch(_){}const p=toInt(e);ptrs.set(e.pointerId,p);
@@ -2359,6 +2759,7 @@ cv.addEventListener('wheel',e=>{if(tool!=='none'||panelOpen||journalOpen||settin
 addEventListener('keydown',e=>{if(e.target!==document.body)return;audioInit();
   if(gameState!=='play'){if(gameState==='title'){if(e.key==='Escape'){confirmBox=null;menuBox=null;settingsOpen=false;}else if((e.key==='Enter'||e.code==='Space')&&!confirmBox&&!menuBox&&!settingsOpen){e.preventDefault();startGame();}}return;}
   if(e.key==='Escape'&&(confirmBox||menuBox)){confirmBox=null;menuBox=null;return;}
+  if((e.key==='='||e.key==='+')&&menuBox==='cheat'){menuBox=null;sfx('close');return;}
   if(e.code==='Space'){e.preventDefault();skipTime();}
   else if(e.key==='m'||e.key==='M')cycleAudio();
   else if(e.key==='j'||e.key==='J'){if(journalOpen){journalOpen=false;sfx('close');}else openJournal();}
@@ -2369,7 +2770,7 @@ addEventListener('keydown',e=>{if(e.target!==document.body)return;audioInit();
   else if(e.key==='Escape'||e.key==='p'||e.key==='P'){panelOpen=!panelOpen;if(panelOpen)panelTab='health';sfx(panelOpen?'open':'close');}
   else if(e.key.startsWith('Arrow')&&cam.z>1){e.preventDefault();const st=24/cam.z;if(e.key==='ArrowLeft')cam.x-=st;if(e.key==='ArrowRight')cam.x+=st;if(e.key==='ArrowUp')cam.y-=st;if(e.key==='ArrowDown')cam.y+=st;clampCam();}
   else if(e.key==='z'||e.key==='Z')zoomTo(e.shiftKey?zStep(cam.tz,-1):zStep(cam.tz,1)>4?1:(cam.tz>=3.99?1:zStep(cam.tz,1)),W/2,H/2);
-  else if(e.key==='='||e.key==='+'){S.rip+=100;toast('+100 ripples (test)');}});
+  else if(e.key==='='||e.key==='+'){if(menuBox==='cheat'){menuBox=null;sfx('close');}else{openMenu('cheat');cheatPg=0;}}});
 
 // ================= HUD drawing =================
 function drawToolIcon(k,cx,cy){
@@ -2412,6 +2813,9 @@ function drawHUD(){
   {const lift=journalOpen?1:0;panel(JB.x,JB.y-lift,JB.w,JB.w,journalOpen);const bx=JB.x+5,by=JB.y+4-lift;
     rect(bx,by,12,14,PC('#7a3a2a'));rect(bx+1,by+1,10,12,PC('#a04a32'));rect(bx+10,by+1,2,12,PC('#e8e0c8'));rect(bx+3,by+4,5,1,PC('#e8c060'));rect(bx+3,by+6,5,1,PC('#e8c060'));rect(bx+6,by+12,2,4,PC('#e8604a'));
     if(S.newJ&&((T*3)|0)%2)rect(JB.x+JB.w-5,JB.y+2,3,3,UI.gold);}
+  // cheat menu button (temporary, for testing)
+  if(gameState==='play'&&!journalOpen&&!panelOpen){const on=menuBox==='cheat';panel(CB.x,CB.y,CB.w,CB.w,on);const bx=CB.x+7,by=CB.y+4,g=PC('#f8d860'),d=PC('#a86a10');
+    const bolt=['....##','...##.','..##..','.#####','...##.','..##..','.##...','##....'];bolt.forEach((r,yy)=>{for(let xx=0;xx<r.length;xx++)if(r[xx]==='#')put(bx+xx,by+yy*1.75|0,g),put(bx+xx,(by+yy*1.75|0)+1,yy<4?g:d);});}
   if(tool==='remove'&&!panelOpen&&!journalOpen){const r=REMOVE_CHIP;panel(r.x,r.y,r.w,r.h,true);rect(r.x+1,r.y+2,r.w-2,r.h-3,PC('#5a2028'));text('REMOVING - TAP TO STOP',r.x+5,r.y+5,PC('#ffd0c8'));}
   if(tool==='sell'&&!panelOpen&&!journalOpen){const r=REMOVE_CHIP;panel(r.x,r.y,r.w+8,r.h,true);rect(r.x+1,r.y+2,r.w+6,r.h-3,PC('#4a3a14'));text('SELLING - TAP TO STOP',r.x+5,r.y+5,PC('#ffe8a0'));}
   if(tool==='lantern'&&!panelOpen&&!journalOpen){DECOR_KINDS.forEach((k,i)=>{const r=decorBarRect(i),sel=k===decorSel;panel(r.x,r.y,r.w,r.h,sel);drawDecorIcon(k,r.x+9,r.y+9);});}
@@ -2454,7 +2858,7 @@ function drawPanel(){
     {const bs=breedState();text('KOI BREEDING',x+182,y+78,UI.ink,UI.dk);text(bs,x+182+64,y+78,bs==='READY'||bs==='SPAWNING'?UI.grn:UI.dim);}
     text('VISITORS',x+182,y+91,UI.gold,UI.dk);
     const tallN=reeds.filter(r=>r.tall).length;
-    const vis=[['STRIDERS',striders.length?striders.length+' HERE':health>=80?'GONE ABOVE 80':'ON THEIR WAY'],['HERMIT CRAB',hermit&&!hermit.leaving?'1 HERE':health<20?'JOIN AT 20':'ON ITS WAY'],
+    const vis=[['STRIDERS',striders.length?striders.length+' HERE':health>=80?'GONE ABOVE 80':'ON THEIR WAY'],['HERMIT CRABS',liveHermits().length?liveHermits().length+' HERE':health<20?'JOIN AT 20':'ON ITS WAY'],
       ['DRAGONFLIES',live(flies)?live(flies)+' HERE':season===3?'NOT IN WINTER':health<45?'JOIN AT 45':tallN<3?'NEED REEDS':'ON THEIR WAY'],
       ['FIREFLIES',season===3?'NOT IN WINTER':health<72?'JOIN AT 72':'AT NIGHT'],['TADPOLES',tads.length?tads.length+' HERE':eggs.length?'EGGS LAID':!frogs.length?'NEED FROGS':'SOON'],['MUDMINNOWS',browns.filter(b=>!b.out).length?browns.filter(b=>!b.out).length+' HERE':'JOIN AT 70'],['MINNOWS',minnows.length+'/'+(10+Math.min(4,Math.floor(health/25))*6)+(minnows2.length?' +'+minnows2.length+' 2ND SCHOOL':health>45?' - BREEDING':health<25?' - DWINDLING':'')]];
     vis.forEach(([n,st],i)=>{const yv=y+101+i*10;text(n,x+182,yv,UI.ink,UI.dk);text(st,x+182+64,yv,st.includes('HERE')||st.includes('NIGHT')||st.includes('BREED')?UI.grn:UI.dim);});
@@ -2491,7 +2895,7 @@ const nextName=k=>({lizard:'SALAMANDER',falls:'WATERFALL',craw:'CRAWFISH',frog:'
 const DEX=[
  {k:'minnow',name:'MINNOW',sci:'Pimephales promelas',home:'Open water, in schools',tile:'water',hint:'Lives here from the start',info:'Tiny silver fish that move as one school. They dart away from koi and nibble any food that drifts past. In a healthy pond they breed and the school grows.'},
  {k:'strider',name:'WATER STRIDER',sci:'Gerris remigis',home:'The water surface',tile:'water',hint:'Lives here while pond health is under 80',info:'Skates across the surface film on water-repellent legs. Each foot presses a dimple into the water, and its shadow shows on the pond floor. Striders move on once the pond tops 80 health, and salamanders snap them up.'},
- {k:'crawfish',name:'CRAWFISH',sci:'Procambarus clarkii',home:'Sandy shallows',tile:'sand',hint:'Add from the pond menu at health 30',info:'A small freshwater lobster that picks through the leaf litter. When something startles it, it flicks its tail and shoots backward.'},
+ {k:'crawfish',name:'RED SWAMP CRAWFISH',sci:'Procambarus clarkii',home:'Sandy shallows',tile:'sand',hint:'Add from the pond menu at health 30',info:'A small freshwater lobster that picks through the leaf litter. When something startles it, it flicks its tail and shoots backward.'},
  {k:'frog',name:'GREEN FROG',sci:'Lithobates clamitans',home:'Lily pads and rocks',tile:'water',hint:'Add from the pond menu at health 40 - needs a lily pad or rock',info:'Sits perfectly still, then leaps in a long arc to the next pad. Its call sounds like a plucked banjo string, and it calls more when it rains.'},
  {k:'dragonfly',name:'DRAGONFLY',sci:'Anax junius',home:'Above the water and on reeds',tile:'water',hint:'Visits at health 45 once reeds grow',info:'A fast hunter with four wings that each move on their own. It hovers, darts, dips its tail to the water and rests on reed tips.'},
  {k:'turtle',name:'PAINTED TURTLE',sci:'Chrysemys picta',home:'Deep water',tile:'water',hint:'Add from the pond menu at health 60',info:'Paddles slowly along the bottom and rises now and then to breathe. The red and yellow marks on its shell edge give it its name.'},
@@ -2500,7 +2904,10 @@ const DEX=[
 const KOI_INFO={kohaku:'White with bold red patches. The classic koi, and the one most keepers start with.',kigoi:'Solid lemon yellow from nose to tail. It glows like a lantern in clear water.',
   sanke:'White with red patches and small black spots, but no black on its head.',ogon:'A single metallic gold color. Its scales flash as it turns.',
   showa:'A black koi with red and white patches, and black that reaches onto its head.',asagi:'A blue-gray, net-patterned back with orange-red sides. One of the oldest koi varieties.',
-  tancho:'White with one round red spot on its head, like the crown of a red-crowned crane.',doitsu:'Nearly scaleless, with a single neat row of large scales along its back.'};
+  tancho:'White with one round red spot on its head, like the crown of a red-crowned crane.',doitsu:'Nearly scaleless, with a single neat row of large scales along its back.',
+  bekko:'A white koi sprinkled with small black spots along its back, like stepping stones.',soragoi:'A soft sky-gray koi with a fine net pattern. Calm, friendly and quick to eat from your hand.',
+  benigoi:'Deep red all over, like a maple leaf in autumn. Its color gets richer as it grows.',ochiba:'Blue-gray with bronze patches, named for autumn leaves floating on a winter pond.',
+  hiutsuri:'A black koi with bold red-orange patches. The black and red wrap around each other like flames.',kiutsuri:'Black with bright yellow patches. One of the rarest classic koi.'};
 for(const t of Object.keys(KOI_T))DEX.push({k:'koi_'+t,koi:t,name:t.toUpperCase()+' KOI',sci:'Cyprinus rubrofuscus',home:'Open water',tile:'water',hint:'Add koi from the pond menu at health '+KOI_T[t],info:KOI_INFO[t]});
 DEX.splice(2,0,{k:'fly',name:'POND MIDGE',sci:'Chironomus riparius',home:'In the air over the water',tile:'water',hint:'Shows up once the pond has wildlife to feed',info:'A tiny fly that zigzags above the water in loose clouds. Frogs and salamanders snap them out of the air with lightning-fast tongues.'});
 DEX.splice(DEX.findIndex(e=>e.k==='dragonfly')+1,0,{k:'mudminnow',name:'MUDMINNOW',sci:'Umbra limi',home:'Quiet water near the bottom',tile:'water',hint:'Arrives at pond health 70',info:'A small brown fish that likes still, clean water. Unlike the minnow school, each one wanders on its own, pausing and darting.'});
@@ -2509,8 +2916,24 @@ DEX.splice(DEX.findIndex(e=>e.k==='turtle')+1,0,
  {k:'turtle_slider',tv:'slider',name:'RED-EARED SLIDER',sci:'Trachemys scripta elegans',home:'Deep water',tile:'water',hint:'A turtle from the pond menu might be this kind',info:'A green turtle with a bright red stripe behind each eye. It slides off rocks into the water at the first sign of danger, which is how it got its name.'},
  {k:'turtle_map',tv:'map',name:'MAP TURTLE',sci:'Graptemys geographica',home:'Deep water',tile:'water',hint:'A turtle from the pond menu might be this kind',info:'Fine yellow lines cross its olive shell like the roads and rivers on a map. It loves to sun itself on logs and rocks.'},
  {k:'turtle_musk',tv:'musk',name:'MUSK TURTLE',sci:'Sternotherus odoratus',home:'Deep water',tile:'water',hint:'A turtle from the pond menu might be this kind',info:'A small, dark turtle that walks along the bottom more than it swims. Shy and quiet, it hides among roots and leaves.'},
+ {k:'turtle_snapping',tv:'snapping',name:'SNAPPING TURTLE',sci:'Chelydra serpentina',home:'Muddy bottom',tile:'water',hint:'A turtle from the pond menu might be this kind',info:'A big, prehistoric-looking turtle with a rough ridged shell, a hooked beak and a long saw-toothed tail. Grumpy on land but calm in the water.'},
+ {k:'turtle_spotted',tv:'spotted',name:'SPOTTED TURTLE',sci:'Clemmys guttata',home:'Shallow water',tile:'water',hint:'A turtle from the pond menu might be this kind',info:'A small black turtle sprinkled with bright yellow spots, like a starry night. Each one has its own pattern of dots.'},
+ {k:'turtle_softshell',tv:'softshell',name:'SPINY SOFTSHELL',sci:'Apalone spinifera',home:'Sandy bottom',tile:'water',hint:'A turtle from the pond menu might be this kind',info:'A flat, round turtle with a leathery shell like a pancake and a long snorkel nose. It buries itself in sand with only its nose poking out.'},
+ {k:'turtle_mossback',tv:'mossback',name:'MOSSBACK ELDER',sci:'Mythical turtle',home:'Deep, quiet water',tile:'water',hint:'Mythical - '+'hatches in spring when pond health is 85 or more',info:'An ancient turtle so old that a little garden grows on its back - soft moss and tiny flowers. Legends say it remembers the first rain that ever fell on the pond.'},
+ {k:'turtle_starshell',tv:'starshell',name:'STARSHELL TURTLE',sci:'Mythical turtle',home:'Deep water, under the stars',tile:'water',hint:'Mythical - '+'hatches on a winter night',info:'Its shell holds a piece of the night sky. Stars twinkle across it and its seams glow pale blue, brightest on the darkest nights.'},
+ {k:'turtle_embershell',tv:'embershell',name:'EMBERSHELL TURTLE',sci:'Mythical turtle',home:'Warm water',tile:'water',hint:'Mythical - '+'hatches in summer when a snapping turtle is a parent',info:'A turtle of dark volcanic stone with cracks of glowing magma that pulse like a heartbeat. The water around it is always a little warm.'},
  {k:'turtle_albino',tv:'albino',name:'ALBINO TURTLE',sci:'Chrysemys picta',home:'Deep water',tile:'water',hint:'About 1 in 10 turtles is born albino',info:'A rare turtle with no dark color at all - a cream shell, pale skin and pink eyes. It sells for twice the price of a normal turtle.'});
-DEX.splice(DEX.findIndex(e=>e.k==='crawfish')+1,0,{k:'hermit',name:'HERMIT CRAB',sci:'Coenobita clypeatus',home:'The muddy bank and shallows',tile:'sand',hint:'Wanders in at pond health 20',info:'A tiny crab that lives in a borrowed snail shell. It scuttles sideways along the bank, and pops back inside its shell if a fish swims too close or you tap it. It leaves if pond health drops below 10.'});
+DEX.splice(DEX.findIndex(e=>e.k==='crawfish')+1,0,
+ {k:'craw_blue',cv:'blue',name:'ELECTRIC BLUE CRAYFISH',sci:'Procambarus alleni',home:'Sandy shallows',tile:'sand',hint:'A crawfish from the pond menu might be this kind',info:'A crayfish the color of a summer sky, from the swamps of Florida. Its bright blue shell shines like enamel in clear water.'},
+ {k:'craw_orange',cv:'orange',name:'ORANGE DWARF CRAYFISH',sci:'Cambarellus patzcuarensis',home:'Among plants in the shallows',tile:'sand',hint:'A crawfish from the pond menu might be this kind',info:'A tiny, bright orange crayfish from a lake in Mexico. Small and peaceful, it scurries between plant stems looking for crumbs.'},
+ {k:'craw_calico',cv:'calico',name:'CALICO CRAWFISH',sci:'Faxonius immunis',home:'Muddy shallows',tile:'sand',hint:'A rare crawfish from the pond menu (1 in 10)',info:'A violet crawfish splashed with golden-orange patches and bright orange claws. No two have the same pattern. Sells for double.'},
+ {k:'craw_crystal',cv:'crystal',name:'CRYSTAL CRAWFISH',sci:'Mythical crawfish',home:'Cold, clear water',tile:'sand',hint:'Mythical - '+CRAW_V.crystal.hint.toLowerCase(),info:'A crawfish made of living ice. You can see the water through its glassy shell, and tiny frost sparkles glint across it as it walks.'},
+ {k:'craw_golden',cv:'golden',name:'GOLDEN EMPEROR',sci:'Mythical crawfish',home:'The richest ponds',tile:'sand',hint:'Mythical - '+CRAW_V.golden.hint.toLowerCase(),info:'The king of all crawfish, with a shell of pure gold set with ruby gems. It only visits ponds full of crawfish where the water is perfect.'},
+ {k:'hermit',hv:'classic',name:'HERMIT CRAB',sci:'Coenobita clypeatus',home:'The muddy bank and shallows',tile:'sand',hint:'Wanders in at pond health 20',info:'A tiny crab that lives in a borrowed snail shell. It scuttles sideways along the bank, and pops back inside its shell if a fish swims too close or you tap it. It leaves if pond health drops below 10.'},
+ {k:'hermit_strawberry',hv:'strawberry',name:'STRAWBERRY HERMIT CRAB',sci:'Coenobita perlatus',home:'The muddy bank and shallows',tile:'sand',hint:'A hermit crab from the shop might be this kind (1 in 4)',info:'A bright red hermit crab speckled with tiny white dots, just like a strawberry. It is the busiest crab on the bank.'},
+ {k:'hermit_purple',hv:'purple',name:'PURPLE PINCHER',sci:'Coenobita clypeatus',home:'The muddy bank and shallows',tile:'sand',hint:'A hermit crab from the shop might be this kind (about 1 in 5)',info:'Named for its big violet claw. It lives in a speckled turban shell and waves its purple pincher at anything that comes too close.'},
+ {k:'hermit_bluelegs',hv:'bluelegs',name:'BLUE-LEGGED HERMIT CRAB',sci:'Clibanarius tricolor',home:'The muddy bank and shallows',tile:'sand',hint:'A hermit crab from the shop might be this kind (about 1 in 8)',info:'Electric blue legs, red-orange claws and a smart striped shell. It loves to climb on rocks and pebbles.'},
+ {k:'hermit_pearl',hv:'pearl',name:'PEARL SHELL HERMIT CRAB',sci:'Coenobita rugosus',home:'The muddy bank and shallows',tile:'sand',hint:'A very rare hermit crab from the shop (1 in 20)',info:'A lucky little crab that found a shimmering mother-of-pearl shell. Its shell changes color as it moves and sparkles in the sun.'});
 DEX.splice(DEX.findIndex(e=>e.k==='frog')+1,0,{k:'tadpole',name:'TADPOLE',sci:'Lithobates clamitans',home:'Warm shallows',tile:'sand',hint:'Frogs lay eggs once they live in the pond',info:'Frogs lay jelly-covered eggs in the shallows. Tiny tadpoles hatch, wriggle about nibbling algae, sprout back legs, then front legs, and finally hop away as froglets.'});
 DEX.push({k:'shubunkin',name:'SHUBUNKIN',sci:'Carassius auratus',home:'Open water',tile:'water',hint:'Buy in the shop at pond health 60',info:'A calico goldfish speckled with blue, orange, black and white, with a long flowing tail. Hardy, friendly and always first to the food.'});
 DEX.push({k:'orfe',name:'GOLDEN ORFE',sci:'Leuciscus idus',home:'Near the surface, in groups',tile:'water',hint:'Buy in the shop at pond health 60',info:'A sleek, fast golden fish that loves company. Orfe cruise together in little groups just under the surface and dash about at feeding time.'});
@@ -2519,8 +2942,20 @@ DEX.push({k:'heron',name:'GREAT BLUE HERON',sci:'Ardea herodias',home:'Visits th
 DEX.splice(DEX.findIndex(e=>e.k==='turtle_albino')+1,0,{k:'lizard',name:'SPOTTED SALAMANDER',sci:'Ambystoma maculatum',home:'Damp banks, stones and shallows',tile:'grass',hint:'Buy in the shop at pond health 70',info:'A shy amphibian with smooth, damp skin and two rows of bright yellow spots. It creeps slowly along the bank, slips into the water to swim with its tail, and snaps up bugs and water striders.'});
 {const HI={goshiki:'Five colors in one fish: red patches over white, with a dark blue net pattern across its scales.',kumonryu:'The nine-crested dragon koi. Black swirls drift over white like storm clouds, with a row of big scales down its back.',
    platinum:'A shining, metallic white-silver koi. In clear water it glows like moonlight.',chagoi:'A calm bronze-brown koi with a fine net pattern. Chagoi are the friendliest koi of all and grow very large.',
-   shiro:'A black koi wrapped in bold white bands, like ink on paper. Simple, striking and much loved by koi keepers.',kujaku:'The peacock koi: a metallic white body with orange patches and a gold net pattern. Only bred koi can make one.'};
+   shiro:'A black koi wrapped in bold white bands, like ink on paper. Simple, striking and much loved by koi keepers.',kujaku:'The peacock koi: a metallic white body with orange patches and a gold net pattern. Only bred koi can make one.',
+   goromo:'A kohaku whose red patches are edged in dark blue, like a robe with a woven pattern.',shusui:'A scaleless blue koi with orange-red sides and one row of dark scales down its back.',
+   matsuba:'Metallic gold with a dark pine-cone net over every scale.',hariwake:'A metallic silver koi splashed with gold patches.',
+   kikokuryu:'A metallic kumonryu: silver-white and black swirls that shine like polished stone.',yamato:'Yamato nishiki: a metallic sanke, silver with gold and small black marks.'};
  for(const t of Object.keys(KOI_HY)){const pr=parentsOf(t),pn=pr.map(q=>KOI_NAME[q].toUpperCase());DEX.push({k:'koi_'+t,koi:t,hy:1,name:KOI_NAME[t].toUpperCase()+' KOI',sci:'Cyprinus rubrofuscus',home:'Open water',tile:'water',hint:'Breed a '+pn[0]+' koi with a '+pn[1]+' koi in spring or summer',info:HI[t]+' Bred from '+pn[0].toLowerCase()+' and '+pn[1].toLowerCase()+' koi.'});}}
+{const MI={ember:['Glows like a coal in the water, with flickering flame-colored fins.','water'],sunscale:['Every scale shines like a little sun. It sparkles even on cloudy days.','water'],
+   lotus:['White with soft pink petal markings. Legend says it is born where lotus flowers bloom.','water'],jade:['A translucent green koi, like carved jade with light shining through it.','water'],
+   maple:['Amber and russet, with markings like falling maple leaves.','water'],storm:['Storm-gray. Tiny flashes of lightning run along its sides.','water'],
+   frost:['Pale and icy, its body half see-through, with frost that glitters on its scales.','water'],moonlight:['Silver-lavender with a soft shimmer, like the moon on the water.','night'],
+   shadow:['Almost black, with violet markings and glowing purple eyes. It hides in the dark water.','night'],ghost:['So pale and see-through it seems to fade in and out of the water.','night'],
+   aurora:['Ribbons of teal, green and violet ripple along its body like the northern lights.','night'],starlight:['Deep night blue, with tiny stars that twinkle across its back.','night'],
+   prism:['Its colors slide through the whole rainbow as it swims.','water'],phoenix:['Red and gold, with long flame-like fins. The rarest koi of all.','water']};
+ for(const m of MYTH){const pn=m.k.split('+').map(q=>KOI_NAME[q].toUpperCase());DEX.push({k:'koi_'+m.t,koi:m.t,my:1,name:KOI_NAME[m.t].toUpperCase()+' KOI',sci:'Mythical koi',home:'Open water',tile:MI[m.t][1],night:MI[m.t][1]==='night',
+   hint:'Mythical! Breed a '+pn[0]+' koi with a '+pn[1]+' koi '+m.when,info:MI[m.t][0]+' Hatches from '+pn[0].toLowerCase()+' and '+pn[1].toLowerCase()+' koi '+m.when+'.'});}}
 DEX.push({k:'koi_ginrin',koi:'kohaku',gr:true,name:'GIN-RIN KOI',sci:'Cyprinus rubrofuscus',home:'Open water',tile:'water',hint:'About 1 in 12 koi fry hatches with glittering scales',info:'A koi with mirror-like scales that glitter as it turns. Any variety can be gin-rin, and gin-rin parents pass it on more often. Worth half again as much.'});
 DEX.push({k:'dragon',name:'DRAGON KOI',sci:'Koi no takinobori',home:'The night sky above the pond',tile:'night',hint:'Legend says a perfect koi can become a dragon. Raise a legendary pond...',info:'An old legend tells of a golden koi that leapt so high it became a dragon. Only the most perfect pond can call one. You saw it rise.'});
 DEX.push({k:'koi_butterfly',koi:'kohaku',bf:true,name:'BUTTERFLY KOI',sci:'Cyprinus rubrofuscus',home:'Open water',tile:'water',hint:'About 1 in 10 koi is born a butterfly koi',info:'A rare koi with long flowing fins and tail that trail behind it like silk. Its fins keep growing as it matures.'});
@@ -2538,17 +2973,19 @@ const tw7=(s2,sc=1)=>s2.length*6*sc-sc;
 function text7(s2,x,y,c,sh,sc=1){s2=String(s2).toUpperCase();x|=0;y|=0;for(const ch of s2){const g=F7[ch];if(g){for(let k=0;k<35;k++)if(g[k]==='1'){const gx=x+(k%5)*sc,gy=y+((k/5)|0)*sc;if(sh!==undefined)rect(gx+sc,gy+sc,sc,sc,sh);rect(gx,gy,sc,sc,c);}}x+=6*sc;}}
 function discover(k,quiet){if(!S.seen)S.seen={};if(S.seen[k])return;S.seen[k]=1;if(!quiet){S.newJ=1;const e=DEX.find(d=>d.k===k);toast('New journal entry: '+(e?e.name:k),PC('#f8d860'));}}
 
-let journalOpen=false,jSel=0,jTab=0;
+let journalOpen=false,jSel=0,jTab=0,jPage=0;const JPP=24;
 const isKoiE=e=>!!e.koi||e.k==='dragon',jList=()=>DEX.filter(e=>jTab?isKoiE(e):!isKoiE(e));
 const JTAB=()=>[{x:JN.x+152,y:JN.y+5,w:96,h:14},{x:JN.x+250,y:JN.y+5,w:78,h:14}];
-const JN={x:Math.round((W-352)/2),y:PN_Y,w:352,h:226},JB={x:W-27,y:H-27,w:22,h:22};
+const JN={x:Math.round((W-352)/2),y:PN_Y,w:352,h:226},JB={x:W-27,y:H-27,w:22,h:22},CB={x:W-27,y:H-27-26,w:22,h:22};
 function jCell(i){return {x:JN.x+8+(i%8)*19,y:JN.y+27+Math.floor(i/8)*20,w:18,h:19};}
 function wrapText(str,maxc){const out=[];let line='';for(const w of str.split(' ')){if((line+' '+w).trim().length>maxc){out.push(line.trim());line=w;}else line+=' '+w;}if(line.trim())out.push(line.trim());return out;}
 function openJournal(){journalOpen=true;panelOpen=false;S.newJ=0;sfx('open');}
 function journalTap(ix,iy){
   if(ix<JN.x||iy<JN.y||ix>JN.x+JN.w||iy>JN.y+JN.h||(ix>JN.x+JN.w-18&&iy<JN.y+16)){journalOpen=false;sfx('close');return;}
-  {const tb=JTAB();for(let t=0;t<2;t++){const r=tb[t];if(ix>=r.x&&ix<r.x+r.w&&iy>=r.y&&iy<r.y+r.h){if(jTab!==t){jTab=t;jSel=0;sfx('click');}return;}}}
-  const L=jList();for(let i=0;i<L.length;i++){const c=jCell(i);if(ix>=c.x&&ix<c.x+c.w&&iy>=c.y&&iy<c.y+c.h){if(jSel!==i){jSel=i;sfx('click');}return;}}}
+  {const tb=JTAB();for(let t=0;t<2;t++){const r=tb[t];if(ix>=r.x&&ix<r.x+r.w&&iy>=r.y&&iy<r.y+r.h){if(jTab!==t){jTab=t;jSel=0;jPage=0;sfx('click');}return;}}}
+  const L=jList(),np=Math.ceil(L.length/JPP);
+  if(np>1&&iy>=JN.y+88&&iy<JN.y+104&&ix<JN.x+162){if(ix<JN.x+40){jPage=(jPage+np-1)%np;jSel=jPage*JPP;sfx('click');}else if(ix>JN.x+122){jPage=(jPage+1)%np;jSel=jPage*JPP;sfx('click');}return;}
+  for(let i=jPage*JPP;i<Math.min(L.length,(jPage+1)*JPP);i++){const c=jCell(i-jPage*JPP);if(ix>=c.x&&ix<c.x+c.w&&iy>=c.y&&iy<c.y+c.h){if(jSel!==i){jSel=i;sfx('click');}return;}}}
 function drawJournal(){
   for(let i=0;i<fb.length;i++)mulI(i,.5);
   const x=JN.x,y=JN.y,ink=PC('#f0e8d4'),dim=PC('#9a94b0');panel(x,y,JN.w,JN.h,false);rect(x+2,y+2,JN.w-4,JN.h-4,PC('#272238'));rect(x+2,y+2,JN.w-4,1,UI.hi);
@@ -2556,8 +2993,11 @@ function drawJournal(){
   {const tb=JTAB();['WILDLIFE','KOI'].forEach((nm,t)=>{const L=DEX.filter(e=>t?isKoiE(e):!isKoiE(e)),fd=L.filter(e=>S.seen&&S.seen[e.k]).length,r=tb[t],sel=jTab===t;panel(r.x,r.y,r.w,r.h,sel);if(!sel)rect(r.x+1,r.y+2,r.w-2,r.h-3,PC('#2a2540'));
     const lb=nm+' '+fd+'/'+L.length;text7(lb,r.x+Math.round((r.w-tw7(lb))/2),r.y+4,sel?UI.gold:dim);});}
   const cx=x+JN.w-14,cy=y+7;for(let k=0;k<7;k++){put(cx+k,cy+k,ink);put(cx+6-k,cy+k,ink);}
-  const JL=jList();if(jSel>=JL.length)jSel=0;
-  JL.forEach((e,i)=>{const c=jCell(i),f=!!(S.seen&&S.seen[e.k]),sel=i===jSel;panel(c.x,c.y,c.w,c.h,sel);rect(c.x+1,c.y+2,c.w-2,c.h-3,sel?PC('#3a3458'):PC('#1e1a30'));
+  const JL=jList();if(jSel>=JL.length)jSel=0;const np=Math.ceil(JL.length/JPP);if(jPage>=np)jPage=0;
+  if(np>1){const yy=y+89;for(const [bx,lab] of [[x+8,'<'],[x+128,'>']]){panel(bx,yy,30,14,false);rect(bx+1,yy+2,28,11,PC('#2a2540'));
+      const ax=bx+12,ay=yy+3;if(lab==='<')for(let k=0;k<4;k++)rect(ax+3-k,ay+k,1,8-k*2,ink);else for(let k=0;k<4;k++)rect(ax+k,ay+k,1,8-k*2,ink);}
+    const pg='PAGE '+(jPage+1)+'/'+np;text7(pg,x+83-Math.round(tw7(pg)/2),y+93,dim);}
+  JL.forEach((e,i)=>{if(i<jPage*JPP||i>=(jPage+1)*JPP)return;const c=jCell(i-jPage*JPP),f=!!(S.seen&&S.seen[e.k]),sel=i===jSel;panel(c.x,c.y,c.w,c.h,sel);rect(c.x+1,c.y+2,c.w-2,c.h-3,sel?PC('#3a3458'):PC('#1e1a30'));
 });
   const e=JL[jSel],f=!!(S.seen&&S.seen[e.k]);
   // portrait
@@ -2645,6 +3085,17 @@ const MT={
   finS:{c:RAMP(['#6e7a76','#94a09a','#bcc6c0']),a:170},
   kP:{c:RAMP(['#7c8088','#a4a8b0','#ccd0d6','#eceff2','#ffffff']),spec:C('#ffffff'),shin:30},kC:{c:RAMP(['#4a2c14','#6e4424','#94603a','#b88050','#d8a876']),spec:C('#ffe8c8'),shin:40},
   kN:{c:RAMP(['#1c2232','#2a3248','#3a4660','#52607c','#6e7c98']),spec:C('#c0c8e0'),shin:40},
+  kS:{c:RAMP(['#3e444a','#5a6168','#7a828a','#9aa2aa','#c0c6cc']),spec:C('#ffffff'),shin:40},kRd:{c:RAMP(['#4e0c08','#7a160e','#a8241a','#cc3a24','#e8603c']),spec:C('#ffc8b0'),shin:40},
+  kBl:{c:RAMP(['#2a3e58','#3e5a7a','#587898','#7898b4','#a0bcd2']),spec:C('#e8f0ff'),shin:40},kBz:{c:RAMP(['#4a2a10','#74441c','#9c642c','#c08444','#dca866']),spec:C('#ffe8c8'),shin:40},
+  mEm:{c:RAMP(['#6a1406','#a8300c','#e05a18','#ff8a30','#ffd060']),spec:C('#fff0c0'),shin:30},mSun:{c:RAMP(['#8a5a08','#c8901a','#f0c030','#ffe060','#fff8c0']),spec:C('#ffffff'),shin:24},
+  mLo:{c:RAMP(['#8a3a5a','#c06a8a','#e898b8','#f8c8dc','#fff0f6']),spec:C('#ffffff'),shin:40},mJd:{c:RAMP(['#0e3a28','#1c6044','#2e8a62','#4ab484','#8ee0b8']),spec:C('#e8fff4'),shin:20},
+  mMp:{c:RAMP(['#5a1a08','#8a3010','#c0501c','#e0802e','#f8b860']),spec:C('#ffe8c8'),shin:40},mSt:{c:RAMP(['#14161c','#242832','#3a404c','#565e6c','#7c8494']),spec:C('#d0e0ff'),shin:30},
+  mFr:{c:RAMP(['#5a7a90','#8ab0c8','#b8d8ec','#dcf0fc','#ffffff']),spec:C('#ffffff'),shin:20},mMn:{c:RAMP(['#4a4468','#7a7098','#a8a0c8','#d0caec','#f4f0ff']),spec:C('#ffffff'),shin:24},
+  mSh:{c:RAMP(['#06040a','#120c1a','#20162e','#342648','#4e3a6a']),spec:C('#c0a0ff'),shin:30},mGh:{c:RAMP(['#6a7a7c','#98a8aa','#c4d0d0','#e4ecec','#ffffff']),a:150},
+  mAu:{c:RAMP(['#0c3a3a','#167060','#20a88a','#40d0a8','#a0f0d8']),spec:C('#ffffff'),shin:24},mAv:{c:RAMP(['#2a1450','#4a2a88','#7448c0','#a07ae0','#d0b8ff']),spec:C('#ffffff'),shin:24},
+  mSn:{c:RAMP(['#06081a','#0e1430','#1a2248','#2a3668','#44528c']),spec:C('#c8d0ff'),shin:30},
+  finR:{c:RAMP(['#a03010','#e06020','#ffa040','#ffd080']),a:215},finI:{c:RAMP(['#9ab8cc','#c8e0f0','#e8f6ff','#ffffff']),a:180},finP:{c:RAMP(['#c0708c','#e8a0bc','#f8d0e0','#fff0f6']),a:200},
+  finV:{c:RAMP(['#6a5a98','#9a8ac8','#c8bcec','#f0ecff']),a:200},finGh:{c:RAMP(['#a8b8b8','#d0dcdc','#f0f6f6','#ffffff']),a:120},
   dgB:{c:RAMP(['#6a3a08','#a8640e','#d89a1e','#f4c63a','#fff0a0']),spec:C('#ffffff'),shin:30},dgY:{c:RAMP(['#a87a30','#d8b058','#f0d890','#fff4d0'])},
   dgR:{c:RAMP(['#7a1010','#b02218','#e04428','#ff7a4a']),a:230},dgH:{c:RAMP(['#6a5a40','#a89070','#e0d0b0','#fff8e8'])},
   mud:{c:RAMP(['#24180e','#3a2816','#55391f','#74502c','#96703e']),spec:C('#d8b888'),shin:26},
@@ -2712,7 +3163,24 @@ const KOI_SPOTS={
   kumonryu:{base:'kW',fin:'fin',s:[['kB',.12,-.2,10],['kB',.4,.35,12],['kB',.62,-.3,10],['kB',.85,.2,7]],doitsu:1},
   platinum:{base:'kP',fin:'fin',s:[],shim:1},chagoi:{base:'kC',fin:'finG',s:[],netTone:1},
   shiro:{base:'kB',fin:'finD',s:[['kW',.2,.3,10],['kW',.5,-.35,11],['kW',.78,.25,8]]},
-  kujaku:{base:'kP',fin:'finG',s:[['kO',.15,0,9],['kO',.48,-.25,11],['kO',.75,.3,8]],net:'kC',shim:1}};
+  kujaku:{base:'kP',fin:'finG',s:[['kO',.15,0,9],['kO',.48,-.25,11],['kO',.75,.3,8]],net:'kC',shim:1},
+  bekko:{base:'kW',fin:'fin',s:[['kB',.3,.3,3],['kB',.45,-.35,3.4],['kB',.6,.25,2.8],['kB',.75,-.2,2.6],['kB',.38,-.05,2.2]]},soragoi:{base:'kS',fin:'finS',s:[],netTone:1},
+  benigoi:{base:'kRd',fin:'finR',s:[]},ochiba:{base:'kBl',fin:'fin',s:[['kBz',.2,.2,9],['kBz',.5,-.3,11],['kBz',.78,.2,7]],netTone:1},
+  hiutsuri:{base:'kB',fin:'finD',s:[['kR',.18,.3,10],['kR',.48,-.35,12],['kR',.76,.25,8]]},kiutsuri:{base:'kB',fin:'finD',s:[['kY',.18,.3,10],['kY',.48,-.35,12],['kY',.76,.25,8]]},
+  goromo:{base:'kW',fin:'fin',netSpot:'kN',s:[['kR',.12,.05,9],['kR',.42,.25,12],['kR',.72,-.2,9]]},shusui:{base:'kBl',fin:'fin',s:[],asagi:1},
+  matsuba:{base:'kG',fin:'finG',s:[],net:'kB',shim:1},hariwake:{base:'kP',fin:'fin',s:[['kG',.2,.25,10],['kG',.5,-.3,11],['kG',.78,.2,8]],shim:1},
+  kikokuryu:{base:'kP',fin:'fin',s:[['kB',.12,-.2,10],['kB',.4,.35,12],['kB',.62,-.3,10],['kB',.85,.2,7]],doitsu:1,shim:1},
+  yamato:{base:'kP',fin:'finG',s:[['kG',.14,0,8],['kG',.45,.2,11],['kG',.74,-.25,8],['kB',.52,.8,3.4],['kB',.62,-.7,3]],shim:1},
+  ember:{base:'mEm',fin:'finR',s:[['mSun',.2,.1,6],['mSun',.5,-.2,7],['mSun',.78,.15,5]],shim:1},sunscale:{base:'mSun',fin:'finG',s:[],shim:1},
+  lotus:{base:'kW',fin:'finP',s:[['mLo',.12,0,8],['mLo',.36,.4,7],['mLo',.36,-.4,7],['mLo',.62,.3,7],['mLo',.62,-.3,7],['mLo',.85,0,6]]},
+  jade:{base:'mJd',fin:'finI',s:[],netTone:1},maple:{base:'mMp',fin:'finG',s:[['kRd',.2,.2,8],['kRd',.5,-.3,9],['kRd',.76,.2,7]]},
+  storm:{base:'mSt',fin:'finS',s:[['kW',.3,.1,1.6],['kW',.36,.18,1.4],['kW',.42,.08,1.6],['kW',.5,.2,1.4],['kW',.58,.05,1.5],['kW',.64,.15,1.3]]},
+  frost:{base:'mFr',fin:'finI',s:[],shim:1},moonlight:{base:'mMn',fin:'finV',s:[['kW',.2,.2,7],['kW',.6,-.25,6]],shim:1},
+  shadow:{base:'mSh',fin:'finD',s:[['mAv',.3,.3,4],['mAv',.6,-.3,4]]},ghost:{base:'mGh',fin:'finGh',s:[]},
+  aurora:{base:'mAu',fin:'finV',s:[['mAv',.3,0,9],['mJd',.55,.3,8],['mAv',.78,-.2,7]]},
+  starlight:{base:'mSn',fin:'finV',s:[['kW',.2,.3,1.4],['kW',.3,-.4,1.2],['kW',.45,.1,1.6],['kW',.58,-.2,1.2],['kW',.7,.35,1.4],['kW',.82,-.1,1.2],['mSun',.38,.5,1.2]]},
+  prism:{base:'kW',fin:'fin',s:[['kR',.12,0,8],['kO',.27,.1,8],['kY',.42,-.1,8],['mJd',.57,.1,8],['kA',.72,-.1,7],['mAv',.86,0,6]]},
+  phoenix:{base:'mEm',fin:'finR',s:[['mSun',.15,0,9],['mSun',.45,.25,8],['mSun',.7,-.2,7]],shim:1}};
 function fanTail(S,bx,by,tl,w0,spread,notch,M,z0=-2){S.blob(bx-tl/2,by,tl/2+1,w0+spread*tl+2,0,z0,1.4,(u,v,lx,ly)=>{const t=bx-lx,yy=ly-by;if(t<0)return null;const hw=w0+t*spread;if(Math.abs(yy)>hw)return null;
     const q=Math.abs(yy)/hw,lim=tl-notch*(1-q)*(1-q)+(notch<0?notch:0);if(t>lim)return null;return [M,.1*Math.sin(Math.atan2(yy,t+4)*18)+(t>lim-2?.1:0)-(t<4?.06:0)];});}
 const KPF=[[0,6.2],[.06,9.6],[.15,12.8],[.3,14.6],[.45,13.8],[.6,11.2],[.75,7.8],[.88,5],[1,3.6]];
@@ -2730,6 +3198,7 @@ function artKoi(S,type,bf,gr){const V=KOI_SPOTS[type]||KOI_SPOTS.kohaku,fin=mi(V
     if(p>.16&&p<.97){const row=p*30,col=sd2*3.4+(Math.floor(row)%2)*.5,fr=row-Math.floor(row),fc=col-Math.floor(col),edge=fr<.16||(fc<.08||fc>.92)&&fr<.55;
       if(V.asagi||V.netTone)tone=edge?-.3:0;
       else if(V.net&&edge&&mat===base)mat=mi(V.net);
+      else if(V.netSpot&&edge&&mat!==base)mat=mi(V.netSpot);
       else if(V.doitsu){if(Math.abs(sd2)<.2&&p>.2&&p<.86){const q=(p*14)%1;if(q<.1)mat=mi('kB');tone=q<.8?.08:-.12;}}
       else if(edge)tone=-.06;}
     if(type==='ogon'||V.shim)tone+=.1*Math.sin(p*36+sd2*2);
@@ -2755,15 +3224,16 @@ function artStrider(S){const feet=[],leg=(pts)=>{S.tube(pts.map(p=>[p[0],p[1],p[
   S.tube([[16,0,2.4,3,2],[8,0,3.4,3,2.6],[-6,0,3,3,2.4],[-18,0,1.6,2.6,1.4]],(u)=>[mi('strider'),u>.3&&u<.7?.06:0]);
   S.blob(19,0,2.6,2.2,0,3.5,2,mi('strider'));for(const sd of [-1,1])S.blob(20,sd*2,1.1,1.1,0,5,1,mi('eye'));
   for(const sd of [-1,1])S.tube([[21,sd*1,.5,5,.3],[28,sd*4,.4,4,.3]],mi('strider'));return feet;}
-function artCraw(S){
+const MI0=k=>mi(k);
+function artCraw(S,v){const CM=hdCrawMats(v||'swamp'),V=CRAW_V[v]||CRAW_V.swamp,mi=k=>k==='shell'?CM.sh:k==='shellD'?CM.shD:k==='crawLeg'?CM.leg:MI0(k);
   for(const sd of [-1,1]){for(let k=0;k<4;k++){const x=16-k*5;S.tube([[x,sd*6,1.1,1,.8],[x-3,sd*14,.9,0,.6],[x-6,sd*17,.6,-1,.4]],mi('crawLeg'));}
     S.tube([[36,sd*3,.6,4,.4],[60,sd*10,.5,2,.3],[76,sd*22,.4,1,.3],[70,sd*34,.3,0,.2]],mi('crawLeg'));S.tube([[36,sd*2,.5,4,.3],[48,sd*7,.4,3,.3]],mi('crawLeg'));
     S.tube([[24,sd*7,2.2,2,1.6],[32,sd*15,2.4,2,1.8],[40,sd*17,2.8,2,2]],mi('shell'));
     S.blob(50,sd*17,9.5,5,sd*-.12,1,4.5,(u,v)=>[mi('shell'),v*sd>.35?-.12:.05]);
     S.tube([[56,sd*15.5,2.6,2,2],[64,sd*15,1.6,2,1.2],[68,sd*14,.8,2,.6]],mi('shell'));S.tube([[56,sd*20,2.2,1.6,1.6],[63,sd*20.5,1.3,1.6,1],[67,sd*18.5,.7,1.6,.5]],mi('shellD'));}
-  const segs=[[2,8.4],[-5,8],[-12,7.4],[-19,6.6],[-26,5.6],[-32,4.6]];segs.forEach(([x,r],i)=>S.blob(x,0,4.4,r,0,0,5-i*.35,(u,v)=>[mi('shell'),u<-.6?-.18:(Math.abs(v)>.8?-.1:0)]));
+  const segs=[[2,8.4],[-5,8],[-12,7.4],[-19,6.6],[-26,5.6],[-32,4.6]];segs.forEach(([x,r],i)=>S.blob(x,0,4.4,r,0,0,5-i*.35,(u,vv,lx,ly)=>{if(V.pat==='mottle'&&vnoise(lx*.3+i*7,ly*.3)>.6)return [CM.acc,0];if(V.pat==='gems'&&i%2===0&&Math.abs(ly)<1.6&&Math.abs(u)<.4)return [CM.acc,.1];return [mi('shell'),u<-.6?-.18:(Math.abs(vv)>.8?-.1:0)];}));
   for(const a of [-.7,-.35,0,.35,.7])S.blob(-38-Math.cos(a)*5,Math.sin(a)*7,5,2.4,Math.PI+a,-.5,1.6,(u,v)=>[mi('shell'),Math.abs(v)>.6?-.1:.06]);
-  S.blob(19,0,16,9.5,0,0,7.5,(u,v,lx,ly)=>{const n=vnoise(lx*.4,ly*.4);return [Math.abs(v)<.12&&u<.4?mi('shellD'):mi('shell'),(n-.5)*.28+(u<-.55?-.15:0)];});
+  S.blob(19,0,16,9.5,0,0,7.5,(u,vv,lx,ly)=>{const n=vnoise(lx*.4,ly*.4);if(V.pat==='mottle'&&vnoise(lx*.25+3,ly*.25)>.58)return [CM.acc,0];if(V.pat==='gems'&&Math.hypot(lx-14,ly)<3.2)return [CM.acc,.1];if(V.pat==='glass'&&hash(Math.round(lx),Math.round(ly))>.97)return [CM.acc,.2];return [Math.abs(vv)<.12&&u<.4?mi('shellD'):mi('shell'),(n-.5)*.28+(u<-.55?-.15:0)];});
   S.tube([[30,0,2.2,5,1.6],[38,0,.6,4,.4]],mi('shell'));for(const sd of [-1,1])S.blob(33,sd*4.2,1.6,1.6,0,5.5,1.4,mi('eye'));}
 function artPad(S,x,y,r){S.blob(x,y,r,r*.92,0,-14,2,(u,v,lx,ly,d)=>{const a=Math.atan2(v,u);if(Math.abs(angDiff(a,-2.3))<.22&&d>.04)return null;return [d>.93?mi('padRim'):mi('pad'),.09*Math.sin(a*9)*(d>.15?1:0)-(d>.86?.12:0)];});}
 function artFrog(S){artPad(S,-6,2,52);
@@ -2787,24 +3257,35 @@ function artMidge(S){const g=S.G();for(const sd of [-1,1])g.blob(0,sd*14,5,13,sd
   S.tube([[2,0,2,3,1.5],[-8,0,2.6,3,2],[-24,0,1.6,2.5,1.2]],(u)=>[mi('midge'),(u*7)%1<.2?-.18:0]);
   S.blob(8,0,4.4,3.8,0,3,3.4,mi('midge'));S.blob(14,0,2.6,2.6,0,3,2,mi('midge'));for(const sd of [-1,1])S.blob(15,sd*2,1.2,1.2,0,4,1,mi('eye'));
   for(const sd of [-1,1]){S.tube([[16,sd*1.2,.5,4,.3],[23,sd*5,.4,4,.3]],mi('midgeA'));for(let k=1;k<6;k++){const x=16+k*1.3,y=sd*(1.2+k*.7);S.tube([[x,y,.3,4,.2],[x+1,y+sd*2.4,.25,4,.2]],mi('midgeA'));S.tube([[x,y,.3,4,.2],[x+2.2,y-sd*.6,.25,4,.2]],mi('midgeA'));}}}
-function artTurtle(S,v){const TP=TURTLE_V[v]||TURTLE_V.painted,TM=hdTurtleMats(v);
-  for(const [x,y,a] of [[20,-22,-.6],[20,22,.6],[-20,-20,-2.4],[-20,20,2.4]]){S.blob(x,y,8,5.4,a,0,4,(u,v)=>[Math.abs(Math.sin(v*6))<.25?TM.yel:TM.skin,0]);
-    for(const k of [-1,0,1]){const ca=Math.cos(a),sa=Math.sin(a),bx=x+ca*7,by=y+sa*7;S.tube([[bx,by,.7,1,.4],[bx+ca*3-sa*k*1.6,by+sa*3+ca*k*1.6,.5,1,.3]],(v==='albino'?TM.yel:mi('claw')));}}
-  S.tube([[-26,0,3,0,2],[-36,2,1,0,.8]],TM.skin);
-  S.tube([[24,0,4.6,1,3.2],[34,0,5.2,2,4]],(u,s)=>[Math.abs(s)>.45&&Math.abs(s)<.7||Math.abs(s)<.12?TM.yel:TM.skin,0]);
-  S.blob(37,0,7,5.6,0,2,4.6,(u,v)=>[Math.abs(v)>.55&&Math.abs(v)<.72||Math.abs(v)<.12&&u<.4?TM.yel:TM.skin,0]);
-  for(const sd of [-1,1]){S.blob(40,sd*3.6,1.2,1.1,0,6,1,v==='albino'?TM.eye:mi('eye'));if(v==='slider')S.blob(34.5,sd*4.6,3.6,1.5,sd*.15,5.6,1,TM.ear);}
-  S.blob(0,0,30,24,0,0,14,(u,v,lx,ly,d)=>{const r=Math.sqrt(d),ang=Math.atan2(v,u);
-    if(r>.84){const seg=(ang/TAU*24+24)%1;return seg<.12||seg>.88?TM.red:[TM.rim,seg>.4&&seg<.6?.05:0];}
-    if(Math.abs(r-.84)<.03)return TM.seam;
-    const vert=Math.abs(ly)<8.5;if(vert){for(const q of [-17,-6,6,17])if(Math.abs(lx-q)<.8)return TM.seam;if(Math.abs(Math.abs(ly)-8.5)<.7&&Math.abs(lx)<22)return TM.seam;}
-    else for(const q of [-12,0,12])if(Math.abs(lx-q-(Math.abs(ly)-8.5)*.4)<.8)return TM.seam;
-    return [TM.sh,(vnoise(lx*.3,ly*.3)-.5)*.2];});}
+function artTurtle(S,v){const TP=TURTLE_V[v]||TURTLE_V.painted,TM=hdTurtleMats(v),hd=TP.head,soft=TP.pat==='soft',snap=hd==='snap',BX=soft?32:30,BY=soft?29:24,hs=TP.hs||1;
+  const legC=(u,vv)=>[hd==='spot'&&vnoise(u*9,vv*9)>.62?TM.yel:hd==='stripe'&&Math.abs(Math.sin(vv*6))<.25?TM.yel:TM.skin,0];
+  for(const [x,y,a] of [[20,-22,-.6],[20,22,.6],[-20,-20,-2.4],[-20,20,2.4]]){const sx=x*BX/30,sy=y*BY/24;S.blob(sx,sy,8*(snap?1.2:1),5.4*(snap?1.2:1),a,0,4,legC);
+    for(const k of [-1,0,1]){const ca=Math.cos(a),sa=Math.sin(a),bx=sx+ca*7,by=sy+sa*7;S.tube([[bx,by,.7,1,.4],[bx+ca*3-sa*k*1.6,by+sa*3+ca*k*1.6,.5,1,.3]],(v==='albino'?TM.yel:mi('claw')));}}
+  if(snap){S.tube([[-26,0,4,0,2.6],[-40,2,2.4,0,1.6],[-54,5,.9,0,.6]],TM.skin);for(let k=0;k<6;k++){const q=k/6,x=-28-q*24,y=q*4.5;S.blob(x,y,1.6,1.3,0,2.2-q,1.2,TM.shL);}}
+  else S.tube([[-26*BX/30,0,3,0,2],[-36*BX/30,2,1,0,.8]],TM.skin);
+  const H0=24*BX/30+(hs-1)*6,stripes=hd==='stripe'||hd==='musk';
+  S.tube([[H0,0,4.6*hs,1,3.2*hs],[H0+10,0,5.2*hs,2,4*hs]],(u,sd)=>[stripes&&(Math.abs(sd)>.45&&Math.abs(sd)<.7||Math.abs(sd)<.12)?TM.yel:TM.skin,0]);
+  const HX=H0+13*hs;S.blob(HX,0,7*hs,5.6*hs,0,2,4.6*hs,(u,vv,lx,ly)=>{if(stripes&&(Math.abs(vv)>.55&&Math.abs(vv)<.72||Math.abs(vv)<.12&&u<.4))return TM.yel;
+    if(hd==='spot'&&vnoise(lx*.5+3,ly*.5)>.62)return TM.yel;if(hd==='snap'&&u>.55)return TM.yel;if((hd==='star'||hd==='ember')&&vnoise(lx*.6,ly*.6+2)>.66)return TM.glow;return [TM.skin,hd==='snap'?(vnoise(lx*.4,ly*.4)-.5)*.3:0];});
+  if(hd==='soft')S.tube([[HX+5,0,2.4,2,1.8],[HX+12,0,1.4,2,1.1]],TM.skin);
+  for(const sd of [-1,1]){S.blob(HX+3*hs,sd*3.6*hs,1.2*hs,1.1*hs,0,6,1,v==='albino'||TP.myth?TM.eye:mi('eye'));if(TP.ear)S.blob(HX-2.5,sd*4.6,3.6,1.5,sd*.15,5.6,1,TM.ear);}
+  S.blob(0,0,BX,BY,0,0,soft?8:14,(u,vv,lx,ly)=>{const uu=lx/BX*7.2,ww=ly/BY*5.7,se=(lx/BX)**2+(ly/BY)**2,pr=turtlePat(TP,uu,ww,Math.min(1,se),TP.myth?.2:.28);if(!pr)return [TM.rim,-.3];
+    const k=pr[0],m=k==='shell'?TM.sh:k==='shellL'?TM.shL:k==='seam'?TM.seam:k==='rimD'?TM.rim:k==='rimR'?TM.red:k==='acc'?TM.acc:k==='acc2'?TM.acc2:k==='glow'?TM.glow:k==='flower'?(pr[2]>.5?TM.fl1:TM.fl2):TM.sh;
+    return [m,(k==='shell'||k==='shellL'||k==='acc2'?(vnoise(lx*.3,ly*.3)-.5)*.2:0)+(pr[1]-.5)*.12];});}
+const HM_CACHE={};
+function hdHermMats(v){if(HM_CACHE[v])return HM_CACHE[v];const V=HERM_V[v]||HERM_V.classic,add=m=>{MA.push(m);return MA.length-1;};
+  if(v==='classic')return HM_CACHE[v]={L:MI0('hcL'),S:MI0('hcS'),D:MI0('hcD'),X:MI0('hcS')};
+  return HM_CACHE[v]={L:add({c:hdRamp(V.leg,5,.45,1.4),spec:C('#ffffff'),shin:20}),S:add({c:hdRamp(V.sh1,5,.5,1.12),spec:C('#ffffff'),shin:V.pat==='pearl'?50:18}),D:add({c:hdRamp(V.sh2,4,.5,1.2)}),X:add({c:hdRamp(V.dot||V.sh2,3,.7,1.15),spec:C('#ffffff'),shin:V.pat==='pearl'?50:12})};}
+const CM_CACHE={};
+function hdCrawMats(v){if(CM_CACHE[v])return CM_CACHE[v];const V=CRAW_V[v]||CRAW_V.swamp,add=m=>{MA.push(m);return MA.length-1;};
+  if(v==='swamp')return CM_CACHE[v]={sh:MI0('shell'),shD:MI0('shellD'),leg:MI0('crawLeg'),acc:MI0('shell')};
+  const r=V.hd.map(h=>C(h)),dk=r.map(c=>c.map(q=>q*.62));return CM_CACHE[v]={sh:add({c:r,spec:C(V.myth?'#ffffff':'#e0e8ff'),shin:V.pat==='glass'||V.pat==='gems'?40:22}),shD:add({c:dk.slice(0,4)}),leg:add({c:r.slice(0,4)}),acc:add({c:hdRamp(V.acc||V.lt,4,.6,1.35),spec:C('#ffffff'),shin:40})};}
 function hdRamp(hex,n=5,lo=.42,hi=1.45){const c=C(hex);return Array.from({length:n},(_,i)=>{const f=lo+(hi-lo)*i/(n-1);return c.map(x=>clamp(f>1?x+(255-x)*(f-1)*.6:x*f,0,255));});}
 const TM_CACHE={};
 function hdTurtleMats(v){if(TM_CACHE[v])return TM_CACHE[v];const TP=TURTLE_V[v]||TURTLE_V.painted,add=(k,m)=>{MA.push(m);return MA.length-1;};
   const al=v==='albino';return TM_CACHE[v]={sh:add('sh',{c:hdRamp(TP.shell,5,.55,1.3),spec:C(al?'#ffffff':'#a8b890'),shin:34}),ear:add('ear',{c:hdRamp(TP.red,3,.65,1.15)}),seam:add('seam',{c:hdRamp(TP.seam,3,.6,1.15)}),rim:add('rim',{c:hdRamp(TP.rimD,3,.6,1.3)}),
-    red:add('red',{c:hdRamp(TP.rimR,3,.6,1.15)}),skin:add('skin',{c:hdRamp(TP.skin,4,.5,1.5),spec:C(al?'#ffffff':'#9aa880'),shin:20}),yel:add('yel',{c:hdRamp(TP.yl,3,.6,1.1)}),eye:add('eye',{c:hdRamp(TP.eye,3,.5,1.2),spec:C('#ffffff'),shin:12})};}
+    red:add('red',{c:hdRamp(TP.rimR,3,.6,1.15)}),shL:add('shL',{c:hdRamp(TP.shellL,5,.55,1.3),shin:20}),acc:add('acc',{c:hdRamp(TP.acc||TP.seam,4,.6,1.3),shin:18}),acc2:add('acc2',{c:hdRamp(TP.acc2||TP.shellL,4,.6,1.3)}),
+    glow:add('glow',{c:hdRamp(TP.glow||TP.acc||TP.seam,3,.95,1.5)}),fl1:add('fl1',{c:hdRamp('#f4b0d0',3,.7,1.2)}),fl2:add('fl2',{c:hdRamp('#fff4dc',3,.75,1.15)}),skin:add('skin',{c:hdRamp(TP.skin,4,.5,1.5),spec:C(al?'#ffffff':'#9aa880'),shin:20}),yel:add('yel',{c:hdRamp(TP.yl,3,.6,1.1)}),eye:add('eye',{c:hdRamp(TP.eye,3,.5,1.2),spec:C('#ffffff'),shin:12})};}
 function artLizard(S){// spotted salamander on a mossy stone
   S.blob(-6,6,46,24,.1,-12,5,(u,v,lx,ly)=>[vnoise(lx*.18+4,ly*.18)>.62?mi('crest'):mi('stone'),(vnoise(lx*.25,ly*.25)-.5)*.3]);
   const sy=x=>x<0?Math.sin(-x*.055)*11*(-x/80):Math.sin(x*.05)*1.5;
@@ -2820,13 +3301,13 @@ function artTadpole(S){
   S.tube([[-6,0,4.6,0,2.6],[-18,Math.sin(.8)*2,3.4,0,1.2],[-30,Math.sin(1.6)*-3,2.2,0,.6],[-40,2,.6,0,.3]],(u,s2)=>[mi('mudF'),Math.abs(s2)>.6?.12:-.05+(u>.5?.05:0)]);
   S.blob(4,0,11,9.5,0,1,7,(u,v,lx,ly)=>[vnoise(lx*.5,ly*.5)>.62?mi('frogD'):mi('frog'),(vnoise(lx*.9+5,ly*.9)-.5)*.2]);
   for(const sd of [-1,1])S.blob(10,sd*5.4,2.2,2.2,0,6,2,(u,v)=>Math.hypot(u,v)<.5?mi('eye'):mi('frogEye'));}
-function artHermit(S){
+function artHermit(S,v){const HM=hdHermMats(v||'classic'),mi=k=>k==='hcL'?HM.L:k==='hcS'?HM.S:k==='hcD'?HM.D:MI0(k),HV=HERM_V[v||'classic'];
   for(const sd of [-1,1])for(let k=0;k<3;k++){const x=4-k*5;S.tube([[x,sd*7,1.8,1,1.2],[x-2,sd*15,1.5,0,1],[x-5,sd*20,1,-1,.7]],(u)=>[mi('hcL'),u>.6?-.1:0]);}
   S.tube([[12,-5,2.6,2,2],[20,-9,2.8,2,2]],mi('hcL'));S.blob(26,-10,6,4.4,-.2,2,4,(u,v)=>[mi('hcL'),v>.3?-.12:.05]);S.tube([[29,-12,1.6,2,1.2],[33,-11,.8,2,.6]],mi('hcL'));S.tube([[29,-7.5,1.4,2,1],[33,-8.5,.7,2,.5]],mi('hcL'));
   S.tube([[12,4,1.8,2,1.4],[18,7,1.8,2,1.4]],mi('hcL'));S.blob(22,7,3.6,2.6,.2,2,2.6,mi('hcL'));
   for(const sd of [-1,1]){S.tube([[14,sd*2,.7,5,.5],[19,sd*3.5,.6,6,.4]],mi('hcL'));S.blob(19.5,sd*3.6,1.3,1.3,0,6.4,1.1,mi('eye'));}
   S.blob(10,0,7,6,0,1,4,mi('hcL'));
-  S.blob(-8,0,15,12,0,2,13,(u,v,lx,ly,d)=>{const a=Math.atan2(v,u),r=Math.sqrt(d),sp=(a/TAU+r*2.2+10)%1;return [sp<.12?mi('hcD'):mi('hcS'),(sp<.3?-.12:0)+(Math.abs((ly*.8+lx*.3)%3)<.4?-.05:0)];});
+  S.blob(-8,0,15,12,0,2,13,(u,vv,lx,ly,d)=>{const a=Math.atan2(vv,u),r=Math.sqrt(d),sp=(a/TAU+r*2.2+10)%1,pt=HV.pat;if(r<.9){if(pt==='dots'&&hash(Math.round(lx*.7)+40,Math.round(ly*.7)+40)>.8)return HM.X;if(pt==='turban'&&hash(Math.round(lx*.9)+40,Math.round(ly*.9)+9)>.72)return HM.X;if(pt==='stripe'&&((a/TAU*6+r*2+6)|0)%2)return [HM.D,0];if(pt==='pearl')return [sp<.12?HM.D:(Math.sin(a*2+lx*.1)>0?HM.S:HM.X),.08];}return [sp<.12?mi('hcD'):mi('hcS'),(sp<.3?-.12:0)+(Math.abs((ly*.8+lx*.3)%3)<.4?-.05:0)];});
   S.blob(-17,4,3,2.6,0,10,3,mi('hcS'));}
 function artOrfe(S){const sy=x=>2.5*Math.sin((42-x)/74*2.4);
   const pts=[];for(let k=0;k<=14;k++){const p=k/14,x=42-p*74,r=p<.18?5.4+p/.18*3.6:9*(1-Math.pow((p-.18)/.82,1.3))+1.6;pts.push([x,sy(x),r,0,r*.6]);}
@@ -2889,13 +3370,13 @@ function hdBG(type,w,h,seed){const out=new Uint8ClampedArray(w*h*4),rng=mulberry
 const HD_DEF={minnow:{bg:'water',sc:1.45,rot:-.25,uw:1,icon:.6},strider:{bg:'water',sc:2.2,rot:-.3,icon:.42,fly:4},fly:{bg:'water',sc:3.6,rot:-.4,icon:.85,fly:26},
   crawfish:{bg:'sand',sc:1.9,rot:-.32,dx:-12,icon:.42,uw:1},frog:{bg:'water',sc:1.5,rot:-.25,icon:.4},dragonfly:{bg:'water',sc:2,rot:-.35,icon:.42,fly:30},
   mudminnow:{bg:'sand',sc:2,rot:-.25,uw:1,icon:.55},turtle:{bg:'water',sc:2.5,rot:-.3,uw:1,icon:.55},lizard:{bg:'grass',sc:1.75,rot:-.3,dx:16,icon:.35},
-  orfe:{bg:'water',sc:2.9,rot:-.3,uw:1,icon:.48},shubunkin:{bg:'water',sc:3,rot:-.3,dx:16,uw:1,icon:.5},hermit:{bg:'sand',sc:3.6,rot:-.35,dx:6,icon:.9},tadpole:{bg:'sand',sc:3.4,rot:-.35,dx:10,uw:1,icon:.9},duck:{bg:'water',sc:3.4,rot:-.3,uw:1,icon:.85},heron:{bg:'sand',sc:3.4,rot:-.25,dx:-22,icon:.55},firefly:{bg:'night',sc:3.6,rot:-.45,icon:.7,fly:22,glow:1},dragon:{bg:'night',sc:1.5,rot:-.15,icon:.3,fly:26,glow:1},koi:{bg:'water',sc:2.5,rot:-.28,dx:8,uw:1,icon:.42},bf:{bg:'water',sc:1.85,rot:-.28,dx:24,uw:1,icon:.33}};
+  orfe:{bg:'water',sc:2.9,rot:-.3,uw:1,icon:.48},shubunkin:{bg:'water',sc:3,rot:-.3,dx:16,uw:1,icon:.5},hermit:{bg:'sand',sc:3.6,rot:-.35,dx:6,icon:.9},tadpole:{bg:'sand',sc:3.4,rot:-.35,dx:10,uw:1,icon:.9},duck:{bg:'water',sc:3.4,rot:-.3,uw:1,icon:.85},heron:{bg:'sand',sc:3.4,rot:-.25,dx:-22,icon:.55},firefly:{bg:'night',sc:3.6,rot:-.45,icon:.7,fly:22,glow:1},dragon:{bg:'night',sc:1.5,rot:-.15,icon:.3,fly:26,glow:1},koi:{bg:'water',sc:2.5,rot:-.28,dx:8,uw:1,icon:.42},myN:{bg:'night',sc:2.5,rot:-.28,dx:8,uw:1,icon:.42},bf:{bg:'water',sc:1.85,rot:-.28,dx:24,uw:1,icon:.33}};
 function hdBuild(e,w,h,sc,rot,dx){const S=Sculpt(w,h).set(w/2+(dx||0),h/2,sc,rot);let feet=null;const k=e.k;
-  if(e.koi)artKoi(S,e.koi,!!e.bf,!!e.gr);else if(k==='dragon')artDragon(S);else if(k==='minnow'){if(w>120){S.set(w/2-30,h/2-26,sc,rot);artMinnow(S);S.set(w/2+70,h/2+30,sc*.92,rot+.15);artMinnow(S);S.set(w/2-60,h/2+42,sc*.85,rot-.1);artMinnow(S);}else artMinnow(S);}
-  else if(k==='mudminnow')artMud(S);else if(k==='strider')feet=artStrider(S);else if(k==='crawfish')artCraw(S);else if(k==='frog')artFrog(S);
-  else if(k==='dragonfly')artDfly(S);else if(k==='fly')artMidge(S);else if(k==='turtle')artTurtle(S,'painted');else if(e.tv)artTurtle(S,e.tv);else if(k==='lizard')artLizard(S);else if(k==='heron')artHeron(S);else if(k==='duck')artDuck(S);else if(k==='tadpole')artTadpole(S);else if(k==='hermit')artHermit(S);else if(k==='orfe')artOrfe(S);else if(k==='shubunkin')artShub(S);else if(k==='firefly')artFirefly(S);
+  if(e.koi)artKoi(S,e.koi,!!e.bf||e.koi==='phoenix',!!e.gr);else if(k==='dragon')artDragon(S);else if(k==='minnow'){if(w>120){S.set(w/2-30,h/2-26,sc,rot);artMinnow(S);S.set(w/2+70,h/2+30,sc*.92,rot+.15);artMinnow(S);S.set(w/2-60,h/2+42,sc*.85,rot-.1);artMinnow(S);}else artMinnow(S);}
+  else if(k==='mudminnow')artMud(S);else if(k==='strider')feet=artStrider(S);else if(k==='crawfish')artCraw(S);else if(e.cv)artCraw(S,e.cv);else if(k==='frog')artFrog(S);
+  else if(k==='dragonfly')artDfly(S);else if(k==='fly')artMidge(S);else if(k==='turtle')artTurtle(S,'painted');else if(e.tv)artTurtle(S,e.tv);else if(k==='lizard')artLizard(S);else if(k==='heron')artHeron(S);else if(k==='duck')artDuck(S);else if(k==='tadpole')artTadpole(S);else if(k==='hermit'||e.hv)artHermit(S,e.hv);else if(k==='orfe')artOrfe(S);else if(k==='shubunkin')artShub(S);else if(k==='firefly')artFirefly(S);
   return {S,feet};}
-const hdDefOf=e=>HD_DEF[e.bf?'bf':e.koi?'koi':e.tv?'turtle':e.k];
+const hdDefOf=e=>HD_DEF[e.bf?'bf':e.koi?(e.night?'myN':'koi'):e.tv?'turtle':e.cv?'crawfish':e.hv?'hermit':e.k];
 const HD_CACHE={};
 function hdCanvas(w,h,px){const c=document.createElement('canvas');c.width=w;c.height=h;c.getContext('2d').putImageData(new ImageData(px,w,h),0,0);return c;}
 function hdPortrait(e,found){const key='p'+e.k+(found?1:0);if(HD_CACHE[key])return HD_CACHE[key];
@@ -2917,7 +3398,7 @@ function hdIcon(e,found){const key='i'+e.k+(found?1:0);if(HD_CACHE[key])return H
   return HD_CACHE[key]=hdCanvas(w,h,out);}
 function hdQ(g,x,y,s){const gl=F7['?'];g.fillStyle='#14121c';for(let k=0;k<35;k++)if(gl[k]==='1')g.fillRect(x+(k%5)*s+s/2,y+((k/5)|0)*s+s/2,s,s);g.fillStyle='#d8d4e8';for(let k=0;k<35;k++)if(gl[k]==='1')g.fillRect(x+(k%5)*s,y+((k/5)|0)*s,s,s);}
 function drawJournalHD(g,alpha){g.save();g.globalAlpha=alpha;g.imageSmoothingEnabled=false;
-  const JL=jList();JL.forEach((e,i)=>{const c=jCell(i),f=!!(S.seen&&S.seen[e.k]);g.drawImage(hdIcon(e,f),c.x*2+1,c.y*2+1);if(!f)hdQ(g,c.x*2+13,c.y*2+12,2);});
+  const JL=jList();JL.forEach((e,i)=>{if(i<jPage*JPP||i>=(jPage+1)*JPP)return;const c=jCell(i-jPage*JPP),f=!!(S.seen&&S.seen[e.k]);g.drawImage(hdIcon(e,f),c.x*2+1,c.y*2+1);if(!f)hdQ(g,c.x*2+13,c.y*2+12,2);});
   const e=JL[jSel]||JL[0],f=!!(S.seen&&S.seen[e.k]),px=JN.x+166,py=JN.y+27;g.drawImage(hdPortrait(e,f),px*2,py*2);if(!f)hdQ(g,px*2+178-10,py*2+98-24,5);
   g.restore();}
 
@@ -2931,8 +3412,8 @@ const TIERS=[
  {n:'GARDEN POND',rew:60,req:[['POND HEALTH',()=>health,35],['PLANTS PLACED',()=>pads.length+clusters.length+flora.length,5],['JOURNAL ENTRIES',jFound,6]]},
  {n:'KOI POND',rew:100,req:[['POND HEALTH',()=>health,50],['KOI IN THE POND',()=>koiCount(),2],['JOURNAL ENTRIES',jFound,10]]},
  {n:'WATER GARDEN',rew:150,perk:'KOI LIMIT 10',req:[['POND HEALTH',()=>health,65],['KOI VARIETIES',koiVar,5],['SEASONS SEEN',seaN,2],['ROCKS PLACED',()=>rocks.length,3]]},
- {n:'SANCTUARY',rew:250,perk:'KOI LIMIT 12',req:[['POND HEALTH',()=>health,80],['KOI VARIETIES',koiVar,8],['KOI HATCHED',()=>S.bred||0,3],['SEASONS SEEN',seaN,4],['JOURNAL ENTRIES',jFound,22]]},
- {n:'LEGENDARY POND',rew:500,perk:'DRAGON BLESSING',req:[['POND HEALTH',()=>health,90],['KOI VARIETIES',koiVar,12],['KOI HATCHED',()=>S.bred||0,6],['JOURNAL ENTRIES',jFound,30]]}];
+ {n:'SANCTUARY',rew:250,perk:'KOI LIMIT 12',req:[['POND HEALTH',()=>health,80],['KOI VARIETIES',koiVar,10],['KOI HATCHED',()=>S.bred||0,3],['SEASONS SEEN',seaN,4],['JOURNAL ENTRIES',jFound,22]]},
+ {n:'LEGENDARY POND',rew:500,perk:'DRAGON BLESSING',req:[['POND HEALTH',()=>health,90],['KOI VARIETIES',koiVar,20],['KOI HATCHED',()=>S.bred||0,6],['JOURNAL ENTRIES',jFound,30]]}];
 let tierT=1,rankFlash=0,rankOpen=false,rankA=0,dragon=null,endOpen=false,endA=0;
 const tierReqs=t=>TIERS[t].req.map(([l,f,n])=>{const v=f();return {l,v,n,ok:v>=n};});
 function updTier(dt){if(gameState==='play'&&!S.rankTip&&T>70&&!tut){S.rankTip=1;toast('Tip: tap your pond health to see your pond rank',PC('#bfe6f6'));}
@@ -3012,7 +3493,7 @@ function endTap(ix,iy){if(endA<.8)return;const b=endBtn();if(ix>=b.x-4&&ix<b.x+b
 // ================= save / load =================
 const KEY='koipond.save.v1';
 function save(){try{const d={v:1,cx:CX,cy:CY,S,hour,rocks:rocks.map(r=>({x:r.x,y:r.y,rx:r.rx,ry:r.ry,lvl:r.lvl||0})),pads:pads.map(p=>({x:p.x,y:p.y,r:p.r,na:p.na,old:p.old,lvl:p.lvl||0,flower:p.flower&&{dx:p.flower.dx,dy:p.flower.dy,c:p.flower.c}})),
-  clusters,lanterns,decor:decor.map(d=>({t:d.t,x:d.x,y:d.y,seed:d.seed,lvl:d.lvl||0})),tiny:tinyPads.map(t=>({x:t.x,y:t.y,r:t.r,na:t.na})),flora:flora.map(f=>({t:f.t,x:f.x,y:f.y,seed:f.seed,lvl:f.lvl||0})),koi:koi.filter(k=>!k.leaving).map(k=>({t:k.type,g:+k.g.toFixed(3),bf:k.bf?1:0,paid:k.paid||0,gr:k.gr?1:0,bred:k.bred?1:0})),nests:nests.map(n=>({x:n.x,y:n.y,t:n.t,kid:n.kid,seed:n.seed})),craws:craws.filter(c=>!c.leaving).length,crawPaid:craws.filter(c=>!c.leaving).map(c=>c.paid||20),turtles:turtles.filter(t=>!t.leaving).map(t=>({v:t.v,paid:t.paid||0,baby:t.baby?1:0})),ducks:ducks.filter(d=>!d.leaving).map(d=>({sex:d.sex,paid:d.paid||0})),fishes:fishes.filter(f=>!f.leaving).map(f=>({t:f.t,paid:f.paid||0,g:+f.g.toFixed(3)})),frogs:frogs.filter(f=>!f.leaving).length,tads:tads.map(t=>+t.age.toFixed(3)),eggs:eggs.map(e=>({x:e.x,y:e.y,t:e.t,n:e.n})),lizard:!!(lizard&&!lizard.leaving),minnows:minnows.length,minnows2:minnows2.length,striders:striders.length};
+  clusters,lanterns,decor:decor.map(d=>({t:d.t,x:d.x,y:d.y,seed:d.seed,lvl:d.lvl||0})),tiny:tinyPads.map(t=>({x:t.x,y:t.y,r:t.r,na:t.na})),flora:flora.map(f=>({t:f.t,x:f.x,y:f.y,seed:f.seed,lvl:f.lvl||0})),koi:koi.filter(k=>!k.leaving).map(k=>({t:k.type,nm:k.nm||'',g:+k.g.toFixed(3),bf:k.bf?1:0,paid:k.paid||0,gr:k.gr?1:0,bred:k.bred?1:0})),nests:nests.map(n=>({x:n.x,y:n.y,t:n.t,kid:n.kid,seed:n.seed})),craws:craws.filter(c=>!c.leaving).map(c=>({v:c.v||'swamp',paid:c.paid||20,nm:c.nm||''})),turtles:turtles.filter(t=>!t.leaving).map(t=>({v:t.v,paid:t.paid||0,baby:t.baby?1:0,nm:t.nm||'',h:t.hatched?1:0})),ducks:ducks.filter(d=>!d.leaving).map(d=>({sex:d.sex,paid:d.paid||0})),hermits:hermits.filter(h=>!h.leaving).map(h=>({v:h.v,nm:h.nm||''})),fishes:fishes.filter(f=>!f.leaving).map(f=>({t:f.t,paid:f.paid||0,g:+f.g.toFixed(3)})),frogs:frogs.filter(f=>!f.leaving).length,tads:tads.map(t=>+t.age.toFixed(3)),eggs:eggs.map(e=>({x:e.x,y:e.y,t:e.t,n:e.n})),lizard:!!(lizard&&!lizard.leaving),minnows:minnows.length,minnows2:minnows2.length,striders:striders.length};
   localStorage.setItem(KEY,JSON.stringify(d));}catch(e){}}
 function newWorld(){
   const shape=1+((Math.random()*2e9)|0);S.shapeHW=W/2;setShape(shape,3);
@@ -3026,15 +3507,15 @@ function loadOrNew(){let d=null;try{const raw=localStorage.getItem(KEY);if(raw)d
   if(d&&d.v===1){{const dx=CX-(d.cx||240),dy=CY-(d.cy||148);if(dx||dy)for(const k of ['rocks','pads','clusters','lanterns','decor','tiny','flora'])(d[k]||[]).forEach(o=>{o.x+=dx;o.y+=dy;});if(d.S&&d.S.shapeV===2&&!d.S.shapeHW)d.S.shapeHW=(d.cx||240);}
     Object.assign(S,d.S);setShape(d.S.shape||0,d.S.shapeV||1);hour=d.hour??10;rocks=d.rocks;clusters=d.clusters;{const ol=(d.lanterns||[]).length,od=(d.decor||[]).filter(q=>q.t==='crane'||q.t==='falls');const back=ol*12+od.reduce((a,q)=>a+(q.t==='falls'?40:15)*(1+(q.lvl||0)),0);if(back>0){S.rip+=back;setTimeout(()=>toast('Lanterns, statues and waterfalls were removed - refunded '+back+' ripples',PC('#f8d860')),1500);}}lanterns=[];decor=[];flora=(d.flora||[]).map(f=>({...f,b:1}));tinyPads=(d.tiny||[]).map(t=>({...t,g:1}));buildWorld();
     pads=d.pads.map(q=>{const p=makePad(q.x,q.y,q.r,false);p.na=q.na;p.old=q.old;p.lvl=q.lvl||0;if(q.flower)p.flower={...q.flower,b:0};return p;});
-    ent={koi:d.koi,craws:d.craws,crawPaid:d.crawPaid||[],turtles:d.turtles||(d.turtle?[{v:d.turtleVar||'painted',paid:d.turtlePaid||0}]:[]),frogs:d.frogs,ducks:d.ducks||[],fishes:d.fishes||[],tads:d.tads||[],eggs:d.eggs||[],lizard:!!d.lizard,minnows:d.minnows,minnows2:d.minnows2||0,striders:d.striders||2};}
+    ent={hermits:d.hermits||null,koi:d.koi,craws:d.craws,crawPaid:d.crawPaid||[],turtles:d.turtles||(d.turtle?[{v:d.turtleVar||'painted',paid:d.turtlePaid||0}]:[]),frogs:d.frogs,ducks:d.ducks||[],fishes:d.fishes||[],tads:d.tads||[],eggs:d.eggs||[],lizard:!!d.lizard,minnows:d.minnows,minnows2:d.minnows2||0,striders:d.striders||2};}
   else ent=newWorld();
   seasonSnap();
   reeds=[];for(const c of clusters)addCluster(c);
   rebuildPerches();placeAerators();
-  koi=ent.koi.map(q=>typeof q==='string'?new Koi(q,false,2):Object.assign(new Koi(KOI_ALL[q.t]?q.t:'kohaku',false,q.g,q.bf===undefined?undefined:!!q.bf),q.paid?{paid:q.paid}:{},{gr:!!q.gr,bred:!!q.bred}));craws=Array.from({length:ent.craws},(_,i)=>{const c=makeCraw(false);if(ent.crawPaid&&ent.crawPaid[i])c.paid=ent.crawPaid[i];return c;});eggs=(ent.eggs||[]).filter(e=>isWater(e.x,e.y)).map(e=>({...e,seed:(Math.random()*1e6)|0}));tads=[];{const sp=shallowSpot()||[CX,CY];for(const a of ent.tads||[])tads.push({x:sp[0]+rand(-4,4),y:sp[1]+rand(-3,3),a:rand(0,TAU),v:0,ph:rand(0,TAU),age:a,hx:sp[0],hy:sp[1],wt:0,sc:0});}froglets=[];
+  koi=ent.koi.map(q=>typeof q==='string'?new Koi(q,false,2):Object.assign(new Koi(KOI_ALL[q.t]?q.t:'kohaku',false,q.g,q.bf===undefined?undefined:!!q.bf),q.paid?{paid:q.paid}:{},{gr:!!q.gr,bred:!!q.bred,nm:q.nm||''}));craws=Array.isArray(ent.craws)?ent.craws.map(q=>{const c=makeCraw(false,q.v||'swamp');c.paid=q.paid||20;c.nm=q.nm||'';return c;}):Array.from({length:ent.craws||0},(_,i)=>{const c=makeCraw(false,'swamp');if(ent.crawPaid&&ent.crawPaid[i])c.paid=ent.crawPaid[i];return c;});eggs=(ent.eggs||[]).filter(e=>isWater(e.x,e.y)).map(e=>({...e,seed:(Math.random()*1e6)|0}));tads=[];{const sp=shallowSpot()||[CX,CY];for(const a of ent.tads||[])tads.push({x:sp[0]+rand(-4,4),y:sp[1]+rand(-3,3),a:rand(0,TAU),v:0,ph:rand(0,TAU),age:a,hx:sp[0],hy:sp[1],wt:0,sc:0});}froglets=[];
   fishes=(ent.fishes||[]).map(q=>{const f=makeFish(q.t,false,q.g??.6);if(q.paid)f.paid=q.paid;return f;});
-  ducks=(ent.ducks||[]).map(q=>{const d=makeDuck(false,q.sex);if(q.paid)d.paid=q.paid;return d;});turtles=(ent.turtles||[]).map(q=>{const t=makeTurtle(false,q.v);if(q.paid)t.paid=q.paid;if(q.baby)t.baby=true;return t;});lizard=ent.lizard?makeLizard(false):null;
-  minnows=[];for(let k=0;k<ent.minnows;k++)addMinnow();minnows2=[];{const p=randWater(24);school2.x=school2.tx=p[0];school2.y=school2.ty=p[1];for(let k=0;k<(ent.minnows2||0);k++)addMinnow2();}striders=[];for(let k=0;k<ent.striders;k++)addStrider();
+  ducks=(ent.ducks||[]).map(q=>{const d=makeDuck(false,q.sex);if(q.paid)d.paid=q.paid;return d;});turtles=(ent.turtles||[]).map(q=>{const t=makeTurtle(false,q.v);if(q.paid)t.paid=q.paid;if(q.baby)t.baby=true;t.nm=q.nm||'';t.hatched=!!q.h;return t;});lizard=ent.lizard?makeLizard(false):null;
+  minnows=[];for(let k=0;k<ent.minnows;k++)addMinnow();minnows2=[];{const p=randWater(24);school2.pods=null;school2.x=school2.tx=p[0];school2.y=school2.ty=p[1];for(let k=0;k<(ent.minnows2||0);k++)addMinnow2();}striders=[];for(let k=0;k<ent.striders;k++)addStrider();
   nests=(d&&d.v===1&&d.nests)||[];courting=null;
   frogs=[];flies=[];ripples.length=0;food.length=0;leaves.length=0;ffly.forEach(f=>f.set=false);
   // recompute health once so visitors match the saved pond
@@ -3043,7 +3524,7 @@ function loadOrNew(){let d=null;try{const raw=localStorage.getItem(KEY);if(raw)d
   const nf=Math.min(4,perches.length,ent.frogs??((health>=40&&pads.length>=2)?clamp(1+Math.floor((health-40)/10),0,Math.min(4,perches.length-1)):0));for(let k=0;k<nf;k++)frogs.push(new Frog(k,false));
   const nd=(health>=45&&tallN>=3)?clamp(1+Math.floor((health-45)/10),0,4):0;for(let k=0;k<nd;k++)flies.push(new Fly(FLYC[k],false));
   for(const [thr,k] of UNL)if(health>=thr)S.unl[k]=1;
-  S.seen=S.seen||{};discover('minnow',1);hermit=health>=20?makeHermit(false):null;if(hermit)discover('hermit',1);discover('strider',1);koi.forEach(k=>{discover('koi_'+k.type,1);if(k.bf)discover('koi_butterfly',1);if(k.gr)discover('koi_ginrin',1);});if(lizard)discover('lizard',1);if(craws.length)discover('crawfish',1);turtles.forEach(t=>discover(turtleDex(t),1));if(ducks.length)discover('duck',1);for(const f of fishes)discover(f.t==='shub'?'shubunkin':'orfe',1);if(tads.length)discover('tadpole',1);if(frogs.length)discover('frog',1);if(flies.length)discover('dragonfly',1);
+  S.seen=S.seen||{};discover('minnow',1);hermits=(ent.hermits||[]).map(q=>{const h=makeHermit(false,q.v);h.nm=q.nm||'';return h;});if(!hermits.length&&health>=20){const h=makeHermit(false);h.wild=1;hermits.push(h);}for(const h of hermits)discover(hermDex(h),1);discover('strider',1);koi.forEach(k=>{discover('koi_'+k.type,1);if(k.bf)discover('koi_butterfly',1);if(k.gr)discover('koi_ginrin',1);});if(lizard)discover('lizard',1);for(const c of craws)discover(crawDex(c),1);for(const t of turtles)discover(turtleDex(t),1);turtles.forEach(t=>discover(turtleDex(t),1));if(ducks.length)discover('duck',1);for(const f of fishes)discover(f.t==='shub'?'shubunkin':'orfe',1);if(tads.length)discover('tadpole',1);if(frogs.length)discover('frog',1);if(flies.length)discover('dragonfly',1);
 }
 function resetGame(){tutFinish();try{localStorage.removeItem(KEY);}catch(e){}loadOrNew();toasts.length=0;}
 addEventListener('pagehide',save);document.addEventListener('visibilitychange',()=>{if(document.hidden)save();});
@@ -3052,6 +3533,7 @@ addEventListener('pagehide',save);document.addEventListener('visibilitychange',(
 let saveT=10;
 let panelA=0,journalA=0;
 function update(dt){
+  if(kSel&&(kSel.leaving||!selList().includes(kSel)||tool!=='none'))kSel=null;kSelA=kSel?Math.min(1,kSelA+dt*6):0;
   T+=dt;btnPress-=dt;tbT-=dt;ripGain=Math.max(0,ripGain-dt);panelA=panelOpen?Math.min(1,panelA+dt*6):0;menuA=menuBox?Math.min(1,menuA+dt*6):0;settingsA=settingsOpen?Math.min(1,settingsA+dt*6):0;journalA=journalOpen?Math.min(1,journalA+dt*6):0;
   if(ripShown===null)ripShown=S.rip;else{ripShown+=(S.rip-ripShown)*Math.min(1,dt*7);if(Math.abs(S.rip-ripShown)<.5)ripShown=S.rip;}
   updPops(dt);updSparklesUI(dt);updGoals(dt);updTut(dt);
@@ -3193,13 +3675,14 @@ function render(){
       for(let yy=-4;yy<=4;yy++)for(let xx=-4;xx<=4;xx++){const d=Math.hypot(xx,yy);if(d>1.5&&d<4.5)add(x+xx,y+yy,22*g*(1-d/4.5),30*g*(1-d/4.5),8*g*(1-d/4.5));}}
   }
   drawDragon();drawSparkles();drawEmotes();drawPops();
-  if(gameState==='play'){drawRemoveMarks();drawGhost();}
+  if(gameState==='play'){drawRemoveMarks();drawGhost();drawKoiMark();}
   applyCam();
-  if(gameState==='play'){const eo=a=>1-(1-a)**3;if(panelOpen){PN.y=PN_Y+Math.round((1-eo(panelA))*18);drawPanel();PN.y=PN_Y;}if(journalOpen){JN.y=PN_Y+Math.round((1-eo(journalA))*18);drawJournal();JN.y=PN_Y;}drawHUD();drawSparklesUI();drawSettings();drawRank();drawTut();drawEnd();drawMenuBox();drawConfirm();}else{drawTitle();drawSettings();drawMenuBox();drawConfirm();}
+  if(gameState==='play'){const eo=a=>1-(1-a)**3;if(panelOpen){PN.y=PN_Y+Math.round((1-eo(panelA))*18);drawPanel();PN.y=PN_Y;}if(journalOpen){JN.y=PN_Y+Math.round((1-eo(journalA))*18);drawJournal();JN.y=PN_Y;}drawHUD();drawKoiCard();drawSparklesUI();drawSettings();drawRank();drawTut();drawEnd();drawMenuBox();drawConfirm();}else{drawTitle();drawSettings();drawMenuBox();drawConfirm();}
   if(fade>0){const f=1-fade;for(let i=0;i<fb.length;i++)mulI(i,f);}
   lowCtx.putImageData(img,0,0);ctx.imageSmoothingEnabled=false;ctx.drawImage(lowCv,0,0,cv.width,cv.height);
   if(gameState==='play'&&panelOpen&&panelTab==='shop'){PN.y=PN_Y+Math.round((1-(1-(1-panelA)**3))*18);drawShopHD(ctx,1-fade);PN.y=PN_Y;}
   if(gameState==='play'&&journalOpen){JN.y=PN_Y+Math.round((1-(1-(1-journalA)**3))*18);drawJournalHD(ctx,1-fade);JN.y=PN_Y;}
+  if(gameState==='play'&&fade<=0)drawKoiCardHD(ctx);
 }
 
 // phone rotated or resized: rebuild at the new width (progress is saved, and play resumes without the title screen)
@@ -3214,12 +3697,11 @@ function render(){
   try{save();sessionStorage.setItem('pp.rl',String(Date.now()));if(gameState==='play')sessionStorage.setItem('pp.resume','1');}catch(e){}location.reload();},900);};
  addEventListener('orientationchange',onResize);addEventListener('resize',onResize);}
 try{if(sessionStorage.getItem('pp.resume')){sessionStorage.removeItem('pp.resume');gameState='play';cam.z=cam.tz=DEFAULT_Z;cam.x=CX;cam.y=CY;clampCam();}}catch(e){}
-try{if('serviceWorker' in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js').catch(()=>{});}catch(e){}
 let last=0;
-function frame(now){requestAnimationFrame(frame);if(now-last<1000/62)return;const dt=Math.min(.05,(now-last)/1000||.016);last=now;update(dt);render();}
+function frame(now){requestAnimationFrame(frame);if(now-last<1000/62)return;const dt=Math.min(.05,(now-last)/1000||.016);last=now;for(let k=0;k<(gameState==='play'?CH.spd:1);k++)update(dt);render();}
 loadOrNew();
 for(let k=0;k<30;k++)update(1/30);render();requestAnimationFrame(t=>{last=t;requestAnimationFrame(frame);});
-window.__pond={S,testFalls(){const p=pondPt(-PI/2,1.12);decor.push({t:'falls',x:Math.round(p[0]),y:Math.round(p[1]),seed:1,lvl:1,rt:0});},startDragon,get dragon(){return dragon},get endOpen(){return endOpen},set rankOpen(v){rankOpen=v},set tier(v){S.tier=v},tierReqs,get nests(){return nests},get courting(){return courting},set jTab(v){jTab=v;jSel=0;},set jSel(v){jSel=v},openJournal,get koiCap(){return koiCap()},breedState,set day(v){S.day=v;seasonSnap();},get season(){return season},get snowAmt(){return snowAmt},set snowAmt(v){snowAmt=v;},get health(){return health},get koi(){return koi},get lizardObj(){return lizard},get turtleObj(){return turtles[0]},get turtles(){return turtles},get ducks(){return ducks},get tads(){return tads},get eggs(){return eggs},layEggs,addKoi:(t,g,x,y,bf)=>{const k=new Koi(t,false,g,!!bf);k.x=x;k.y=y;k.a=0;k.st=999;koi.push(k);return k;},set hour(v){hour=v},tap,update,render,save,SHOP,selectTool,get panel(){return panelOpen},set panel(v){panelOpen=v},
-  set rainNow(v){rain=rainTarget=v},get frogs(){return frogs},get flies(){return flies},setHealth:v=>{forceH=v;},get state(){return gameState},startGame,get decor(){return decor},set decorSel(v){decorSel=v},get browns(){return browns},get gnats(){return gnats},get crawsList(){return craws},get world(){return {pads,rocks,lanterns,clusters,flora}},placeOK:(x,y)=>placeOK(x,y),set hover(v){hoverPos=v},removeAt,set tool(v){tool=v},get tiny(){return tinyPads},get toasts(){return toasts},get tool(){return tool},resetGame,cam,zoomTo,openJournal,set jSel(v){jSel=v},discover,get floaters(){return floaters},spawnFloater,skimAt,set plantSel(v){plantSel=v},get heronObj(){return heron},get tut(){return tut},set settings(v){settingsOpen=v},SET,get fishes(){return fishes},get rainLvl(){return rain},get foodN(){return food.length},get m2(){return minnows2.length},__striders:()=>striders.length,AU,nextSong,set tab(v){panelTab=v},get hermitObj(){return hermit},pondPtTest:(a,e)=>pondPt(a,e),tutNext,get leavesList(){return leaves}};
+window.__pond={S,get menuBox(){return menuBox},get lizard(){return lizard},sellAt:(x,y)=>sellAt(x,y),get minnows(){return minnows},get school(){return school},get craws(){return craws},get cam(){return cam},get W(){return W},get H(){return H},get kSel(){return kSel},cheat:{rows:()=>cheatRows(),spawnList,set spwI(v){spwI=v;},set pg(v){cheatPg=v;},CH},testRocks(list){rocks.length=0;for(const q of list)rocks.push(q);rebuildAfterRocks();},testFalls(){const p=pondPt(-PI/2,1.12);decor.push({t:'falls',x:Math.round(p[0]),y:Math.round(p[1]),seed:1,lvl:1,rt:0});},startDragon,get dragon(){return dragon},get endOpen(){return endOpen},set rankOpen(v){rankOpen=v},set tier(v){S.tier=v},tierReqs,get nests(){return nests},get courting(){return courting},set jTab(v){jTab=v;jSel=0;},set jSel(v){jSel=v},openJournal,get koiCap(){return koiCap()},breedState,set day(v){S.day=v;seasonSnap();},get season(){return season},get snowAmt(){return snowAmt},set snowAmt(v){snowAmt=v;},get health(){return health},get koi(){return koi},get lizardObj(){return lizard},get turtleObj(){return turtles[0]},get turtles(){return turtles},get ducks(){return ducks},get tads(){return tads},get eggs(){return eggs},layEggs,addKoi:(t,g,x,y,bf)=>{const k=new Koi(t,false,g,!!bf);k.x=x;k.y=y;k.a=0;k.st=999;koi.push(k);return k;},set hour(v){hour=v},tap,update,render,save,SHOP,selectTool,get panel(){return panelOpen},set panel(v){panelOpen=v},
+  set rainNow(v){rain=rainTarget=v},get frogs(){return frogs},get flies(){return flies},setHealth:v=>{forceH=v;},get state(){return gameState},startGame,get decor(){return decor},set decorSel(v){decorSel=v},get browns(){return browns},get gnats(){return gnats},get crawsList(){return craws},get world(){return {pads,rocks,lanterns,clusters,flora}},placeOK:(x,y)=>placeOK(x,y),set hover(v){hoverPos=v},removeAt,set tool(v){tool=v},get tiny(){return tinyPads},get toasts(){return toasts},get tool(){return tool},resetGame,cam,zoomTo,openJournal,set jSel(v){jSel=v},discover,get floaters(){return floaters},spawnFloater,skimAt,set plantSel(v){plantSel=v},get heronObj(){return heron},get tut(){return tut},set settings(v){settingsOpen=v},SET,get fishes(){return fishes},get rainLvl(){return rain},get foodN(){return food.length},get m2(){return minnows2.length},__striders:()=>striders.length,AU,nextSong,set tab(v){panelTab=v},get hermitObj(){return hermits[0]||null},get hermits(){return hermits},pondPtTest:(a,e)=>pondPt(a,e),tutNext,get leavesList(){return leaves}};
 })();
 </script>
