@@ -3712,6 +3712,28 @@ function gradePass(L){
     fb[i]=(0xff000000|(b<<16)|(g<<8)|r)>>>0;}
 }
 // big loops live in their own small functions: Safari only fully optimises functions below a certain size
+// ================= mythic koi glow at night =================
+// drawn after the night grading, so the light stays bright: a soft halo in the water, a glowing body and a shimmer that runs head to tail
+const hue=(h)=>{h=((h%1)+1)%1*6;const x=1-Math.abs(h%2-1),k=[[1,x,0],[x,1,0],[0,1,x],[0,x,1],[x,0,1],[1,0,x]][Math.floor(h)%6];return [80+k[0]*175,80+k[1]*175,80+k[2]*175];};
+const KGLOW={ember:{c:()=>[255,112,34],s:1,fl:1},phoenix:{c:()=>[255,146,56],s:1.1,fl:1,tw:1},sun:{c:()=>[255,212,96],s:1},moon:{c:()=>[196,204,255],s:1.15},
+  frost:{c:()=>[150,222,255],s:.95,tw:1},ghost:{c:()=>[206,250,236],s:.9,slow:1},star:{c:()=>[204,214,255],s:.9,tw:2},
+  aurora:{c:k=>{const q=.5+.5*Math.sin(T*.7+(k.gs0||0));return [lerp(90,176,q),lerp(255,112,q),lerp(170,255,q)];},s:1.05},
+  prism:{c:k=>hue(T*.18+(k.gs0||0)*.01),s:1,tw:1},storm:{c:k=>k.flash>0?[230,240,255]:[132,160,226],s:.75,storm:1},shadow:{c:()=>[190,120,255],s:.8,eyes:1}};
+function drawKoiGlow(){const na=clamp((nightAmt-.08)/.5,0,1);if(na<=0)return;
+  for(const k of koi){const G=KGLOW[k.fx];if(!G||k.leaving>.5)continue;if(k.gs0===undefined)k.gs0=(Math.random()*100)|0;const sd0=k.gs0,sp=k.spine(),pr=k.prof(),S2=k.s*k.gs(),n=sp.length,base=G.c(k);
+    let str=na*G.s*(.82+.18*Math.sin(T*(G.slow?1.1:2.3)+sd0))*(1-(k.leaving||0));if(G.fl)str*=.9+.1*Math.sin(T*13+sd0)*Math.sin(T*7.3);if(G.storm&&k.flash>0)str*=2.2;
+    if(G.eyes){const [hx,hy,ha]=sp[0],R0=pr[0]*S2,hc=Math.cos(ha),hs=Math.sin(ha);for(const sd of [-1,1]){const ex=hx+hc*R0*.25-hs*sd*R0*.62,ey=hy+hs*R0*.25+hc*sd*R0*.62;
+        ell(ex,ey,3.2,3.2,(j,x,y,nx,ny)=>{const d=1-(nx*nx+ny*ny);if(d>0)addI(j,base[0]*d*d*str*.7,base[1]*d*d*str*.7,base[2]*d*d*str*.7);});}continue;}
+    // halo in the water around the body
+    for(let i=0;i<n;i+=2){const [x,y]=sp[i],R=pr[i]*S2*2.6+2,f=str*.22*(1-i/n*.5);
+      ell(x,y,R,R*.9,(j,xx,yy,nx,ny)=>{if(mask[j]!==2)return;const d=1-(nx*nx+ny*ny);if(d<=0)return;const a=d*d*f;addI(j,base[0]*a,base[1]*a,base[2]*a);});}
+    // the body itself glows, with a band of light running from head to tail
+    const band=((T*(G.slow?.35:.6)+sd0*.13)%1.6)*(n-1);
+    for(let i=0;i<n;i++){const [x,y]=sp[i],R=pr[i]*S2,sh=Math.max(0,1-Math.abs(i-band)/1.6),f=str*(.16+.34*sh);
+      ell(x,y,R,R,(j,xx,yy,nx,ny)=>{const d=1-(nx*nx+ny*ny)*.7;addI(j,base[0]*f*d,base[1]*f*d,base[2]*f*d);});}
+    // twinkles
+    if(G.tw)for(let q=0;q<2+G.tw*2;q++){const slot=Math.floor(T*4+q*.37+sd0*.01),h1=hash(q+sd0,slot);if(h1<.45)continue;const i=Math.floor(hash(q+7,slot)*n),[x,y]=sp[i],R=pr[i]*S2*1.6;
+      const tx=x+(hash(q+3,slot)-.5)*R*2,ty=y+(hash(q+5,slot)-.5)*R*2,tw=(1-((T*4+q*.37+sd0*.01)%1))*str;add(tx,ty,255*tw,255*tw,255*tw);add(tx+1,ty,90*tw,90*tw,90*tw);add(tx-1,ty,90*tw,90*tw,90*tw);add(tx,ty+1,90*tw,90*tw,90*tw);add(tx,ty-1,90*tw,90*tw,90*tw);}}}
 function nightPass(){
 if(nightAmt>0){
     {const na=nightAmt*.15;for(let k=0;k<WI.length;k++)mixI(WI[k],42,40,96,na);}
@@ -3769,7 +3791,7 @@ function render(){
   for(const p of puffs){mix(p.x-1,p.y,[200,214,230],.5);mix(p.x+1,p.y-1,[200,214,230],.5);}
   tm('surf');// lighting
   gradePass(L);
-  tm('light');nightPass();
+  tm('light');nightPass();drawKoiGlow();
   drawDragon();drawSparkles();drawEmotes();drawPops();
   if(gameState==='play'){drawRemoveMarks();drawGhost();drawKoiMark();}
   applyCam();
