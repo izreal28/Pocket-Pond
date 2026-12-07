@@ -534,6 +534,20 @@ const CROSS={'asagi+kohaku':'goshiki','doitsu+showa':'kumonryu','kohaku+ogon':'p
 const crossOf=(a,b)=>CROSS[[a,b].sort().join('+')];
 const parentsOf=t=>{const k=Object.keys(CROSS).find(q=>CROSS[q]===t);return k?k.split('+'):null;};
 let nests=[],courting=null;
+// ================= pond load: keeps every pond inside one smooth frame =================
+// weights are each animal's measured drawing cost (hundredths of a ms per frame on a phone-sized screen).
+// LOAD_MAX = 7 ms of animals on top of the ~3.5 ms the pond itself takes: about 10.5 ms, well inside 16.7 ms (60 FPS)
+const LOAD_MAX=700,SHOPW={CRAWFISH:6,FROG:8,KOI:16,DUCK:10,SHUBUNKIN:5,ORFE:5,TURTLE:30,'HERMIT CRAB':2,SALAMANDER:10,AERATOR:0};
+function pondLoad(){let L=0;
+  for(const k of koi)if(!k.leaving)L+=KOI_MY[k.type]!==undefined?24:16;
+  for(const t of turtles)if(!t.leaving)L+=t.baby?18:30;
+  for(const c of craws)if(!c.leaving)L+=6;
+  for(const f of fishes)if(!f.leaving)L+=5;
+  for(const f of frogs)if(!f.leaving)L+=8;
+  for(const d of ducks)if(!d.leaving)L+=10;
+  L+=liveHermits().length*2+(lizard&&!lizard.leaving?10:0)+minnows.length+minnows2.length+browns.length+striders.length+flies.length*3+tads.length*.5;
+  return L;}
+const roomFor=w=>!!CH.nocap||pondLoad()+w<=LOAD_MAX;
 function koiCap(){if(CH.nocap)return 99;return 8+((S.tier||0)>=3?2:0)+((S.tier||0)>=4?2:0);}
 function koiWorth(t,bf,gr){return Math.round((KOI_MY[t]?400:KOI_HY[t]?140:60)*(bf?1.5:1)*(gr?1.5:1));}
 function breedState(){const ad=koi.filter(k=>!k.leaving&&k.g>=2);if(courting||nests.length)return 'SPAWNING';if(season>1&&!mythPairs(ad).length)return 'IN SPRING+SUMMER';if(ad.length<2)return 'NEED 2 ADULT KOI';if(health<55)return 'NEEDS HEALTH 55';if(koiCount()>=koiCap())return 'POND IS FULL';return 'READY';}
@@ -542,7 +556,7 @@ function breedResult(a,b){const m=mythOf(a.type,b.type);let type;
   if(m&&condOK(m.c)&&Math.random()<.35)type=m.t;else{const hy=crossOf(a.type,b.type);type=hy&&Math.random()<.45?hy:(Math.random()<.5?a.type:b.type);}
   if(season>1&&!(m&&type===m.t))type=Math.random()<.5?a.type:b.type;
   return {type,bf:type==='phoenix'||((a.bf||b.bf)?Math.random()<.4:Math.random()<.06),gr:(a.gr||b.gr)?Math.random()<.35:Math.random()<.08};}
-function hatchKoi(n){if(koiCount()>=koiCap()){toast('The koi eggs washed away - the pond is full',PC('#f08a6a'));return;}
+function hatchKoi(n){if(koiCount()>=koiCap()||!roomFor(16)){toast('The koi eggs washed away - the pond is full',PC('#f08a6a'));return;}
   const q=n.kid,k=new Koi(q.type,true,0,q.bf);k.gr=!!q.gr;k.bred=true;k.x=n.x;k.y=n.y;k.paid=koiWorth(q.type,q.bf,q.gr);koi.push(k);splashAt(n.x,n.y,10,.7);ripple(n.x,n.y,12,1.2,14);
   S.bred=(S.bred||0)+1;goalAdd('hatch',1);const nm=KOI_NAME[q.type],fresh=!(S.seen&&S.seen['koi_'+q.type]);discover('koi_'+q.type,true);if(q.bf)discover('koi_butterfly',true);if(q.gr)discover('koi_ginrin',true);
   const myth=!!KOI_MY[q.type];if(fresh){const rw=myth?80:30;S.rip+=rw;S.newJ=1;sfx('unlock');for(let j=0;j<(myth?30:16);j++)sparkles.push({x:n.x+rand(-10,10),y:n.y+rand(-8,6),vy:rand(-14,-6),m:0,t:rand(.8,1.5)});toast((myth?'A MYTHICAL '+nm+' koi hatched!':'New variety! A '+nm+' koi hatched')+' - +'+rw+' ripples',PC('#f8d860'));}
@@ -844,7 +858,7 @@ const TMYTH=[{v:'mossback',hint:'Hatches in spring when pond health is 85 or mor
 function turtleMyth(ad){const c=TMYTH.filter(m=>m.ok(ad));return c.length&&Math.random()<.4?pick(c).v:null;}
 function updTurtle(dt){for(const t of turtles.slice())updT(t,dt);
   // two adults lay eggs on the bank; a baby hatches after a while (one baby max)
-  if(adultTurtles().length>=TURTLE_ADULTS&&!babyTurtle()){S.eggT=(S.eggT||0)+dt;if(S.eggT>150){S.eggT=0;const ad=adultTurtles(),par=pick(ad),mv=turtleMyth(ad);const b=makeTurtle(true,mv||(Math.random()<.1?'albino':par.v));b.baby=true;b.hatched=true;b.paid=mv?160:40;turtles.push(b);
+  if(adultTurtles().length>=TURTLE_ADULTS&&!babyTurtle()&&roomFor(18)){S.eggT=(S.eggT||0)+dt;if(S.eggT>150){S.eggT=0;const ad=adultTurtles(),par=pick(ad),mv=turtleMyth(ad);const b=makeTurtle(true,mv||(Math.random()<.1?'albino':par.v));b.baby=true;b.hatched=true;b.paid=mv?160:40;turtles.push(b);
     if(mv){for(let j=0;j<30;j++)sparkles.push({x:b.x+rand(-10,10),y:b.y+rand(-8,6),vy:rand(-14,-6),m:0,t:rand(.6,1.4)});S.rip+=80;sfx('unlock');}
     toast(mv?'A MYTHICAL '+TURTLE_V[mv].name.toUpperCase()+' hatched! +80 ripples':b.v==='albino'?'A rare albino baby turtle hatched!':'A baby '+TURTLE_V[b.v].name+' hatched!',PC(mv||b.v==='albino'?'#f8d860':'#a8e070'));discover(turtleDex(b));}}else if(!adultTurtles().length)S.eggT=0;}
 function updT(t,dt){const ts=t.baby?.55:1;{const TP=TURTLE_V[t.v];if(TP&&TP.myth&&!t.leaving&&Math.random()<dt*(TP.pat==='ember'?2.2:1.2)){const sc=(t.baby?.55:1)*(TP.sz||1)*1.15;sparkles.push({x:t.x+rand(-6,6)*sc,y:t.y+rand(-5,5)*sc,vy:-rand(3,9),t:rand(.5,1.1),m:0});}}if(t.hide>0)t.hide-=dt;if(t.dv>0){t.dv-=dt;t.dep=Math.min(1,t.dep+dt*1.6);t.ph+=dt*4;}if(t.leaving>0){t.leaving+=dt/4;if(t.leaving>=1){turtles.splice(turtles.indexOf(t),1);return;}}
@@ -952,7 +966,7 @@ const crawWorth=c=>{const V=CRAW_V[c.v]||{};return Math.floor((c.paid||20)/2)*(V
 function pickCrawV(){let r=Math.random()*100;for(const k of CV_KEYS){const w=CRAW_V[k].w||0;if(r<w)return k;r-=w;}return 'swamp';}
 function makeCraw(spawn,v){if(!CRAW_V[v])v=pickCrawV();let p=[CX,CY];for(let k=0;k<300;k++){const q=randWater(3);if(distAt(q[0],q[1])<14){p=q;break;}}
   if(spawn)ripple(p[0],p[1],8,1,10);return {v,x:p[0],y:p[1],a:rand(0,TAU),st:'walk',t:rand(1,4),lp:rand(0,TAU),sc:rand(1.1,1.35)*(CRAW_V[v].sz||1),leaving:0};}
-function crawMythVisit(){for(const k of CV_KEYS){const V=CRAW_V[k];if(!V.myth||craws.some(c=>c.v===k&&!c.leaving)||!V.ok()||Math.random()>.03)continue;
+function crawMythVisit(){if(!roomFor(6))return;for(const k of CV_KEYS){const V=CRAW_V[k];if(!V.myth||craws.some(c=>c.v===k&&!c.leaving)||!V.ok()||Math.random()>.03)continue;
   const c=makeCraw(true,k);c.paid=200;craws.push(c);for(let j=0;j<24;j++)sparkles.push({x:c.x+rand(-8,8),y:c.y+rand(-6,6),vy:rand(-12,-5),m:0,t:rand(.6,1.3)});
   toast('A MYTHICAL '+V.name.toUpperCase()+' crept into the pond!',PC('#f8d860'));sfx('unlock');discover(crawDex(c));return;}}
 function crawFlee(c){if(c.st==='flee')return;c.st='flee';c.t=rand(.3,.45);}
@@ -1619,7 +1633,7 @@ function tryMerge(kind,ix,iy){const o=mergeTarget(kind,ix,iy);if(!o)return false
     rebuildAfterRocks();}
   for(let k=0;k<18;k++){const a=rand(0,TAU),r=rand(2,12);sparkles.push({x:o.x+Math.cos(a)*r,y:(o.y-(kind==='falls'?10:kind==='bamboo'?9:kind==='lantern'?8:kind==='reeds'||kind==='iris'?8:0))+Math.sin(a)*r*.7,vy:-rand(6,16),t:rand(.8,1.6),m:0});}
   sfx('unlock');toast('Combined into '+COMBO_NAME[kind][o.lvl]+'!',PC('#f8d860'));return true;}
-function updSparkles(dt){for(let k=sparkles.length-1;k>=0;k--){const p=sparkles[k];p.m+=dt;p.y+=p.vy*dt;if(p.m>p.t)sparkles.splice(k,1);}}
+function updSparkles(dt){{const cap=CH.auto?120:300;if(sparkles.length>cap)sparkles.splice(0,sparkles.length-cap);}for(let k=sparkles.length-1;k>=0;k--){const p=sparkles[k];p.m+=dt;p.y+=p.vy*dt;if(p.m>p.t)sparkles.splice(k,1);}}
 function drawSparkles(){for(const p of sparkles){const a=1-p.m/p.t,x=p.x|0,y=p.y|0,tw=((p.m*12)|0)%2;add(x,y,255*a,230*a,120*a);if(tw){add(x+1,y,140*a,120*a,50*a);add(x-1,y,140*a,120*a,50*a);add(x,y+1,140*a,120*a,50*a);add(x,y-1,140*a,120*a,50*a);}}}
 
 // ================= pond goals: one small task at a time, with a ripple reward =================
@@ -2383,11 +2397,14 @@ const liveN=a=>a.filter(o=>!o.leaving).length,lastLive=a=>{for(let i=a.length-1;
 const goAway=o=>{if(!o)return;if(o.leave)o.leave();else o.leaving=.01;};
 const cyc=(arr,v,d)=>arr[(arr.indexOf(v)+d+arr.length)%arr.length];
 function cheatFish(t,d){if(d>0){fishes.push(makeFish(t,true));discover(t==='shub'?'shubunkin':'orfe');}else goAway(lastLive(fishes.filter(f=>f.t===t)));}
-function drawFPS(){if(!CH.showfps||gameState!=='play')return;const s='FPS '+Math.round(CH.fps||0)+(CH.lite?' LOW':''),w=tw7(s)+8,x=Math.round(W/2-w/2);panel(x,4,w,13,false);text7(s,x+4,7,CH.fps<40?PC('#f08a6a'):PC('#a8e070'));
+function drawFPS(){if(!CH.showfps||gameState!=='play')return;const s='FPS '+Math.round(CH.fps||0)+(CH.lite?' LOW':CH.auto?' AUTO LOW':'')+' LOAD '+Math.round(pondLoad()/LOAD_MAX*100)+'%',w=tw7(s)+8,x=Math.round(W/2-w/2);panel(x,4,w,13,false);text7(s,x+4,7,CH.fps<40?PC('#f08a6a'):PC('#a8e070'));
   const f=k=>(TMS[k]||0).toFixed(1),t2='WATER '+f('base')+' FISH '+f('life')+' LIGHT '+f('caus')+' TOP '+f('surf')+' GRADE '+f('light')+' UI '+f('ui')+' DRAW '+f('blit')+' SIM '+f('upd'),w2=tw7(t2)+8,x2=Math.round(W/2-w2/2);
   panel(x2,19,w2,13,false);text7(t2,x2+4,22,PC('#d8d0e8'));}
+function perfGuard(ms,dt){if(CH.spd>1||gameState!=='play')return;CH.work=(CH.work??ms)*.95+ms*.05;
+  if(CH.work>12){CH.hiT=(CH.hiT||0)+dt;CH.loT=0;if(CH.hiT>2)CH.auto=1;}else if(CH.work<6.5){CH.loT=(CH.loT||0)+dt;CH.hiT=0;if(CH.loT>10)CH.auto=0;}else CH.hiT=0;}
+function capRows(pg){pg.rows=pg.rows.map(r=>r.l==='LIMITS'||r.l==='AERATORS'?r:{...r,f:d=>{if(d>0&&!CH.nocap&&pondLoad()>=LOAD_MAX){toast('Pond is full - set LIMITS to OFF to go past it',PC('#f08a6a'));return;}r.f(d);}});return pg;}
 function cheatRows(){const KT=Object.keys(KOI_ALL),kt=KT[cheatKoi%KT.length];
-  if(cheatPg===0)return {t:'ANIMALS',cols:2,rows:[
+  if(cheatPg===0)return capRows({t:'ANIMALS',cols:2,rows:[
     {l:'KOI',v:()=>koiCount(),f:d=>{if(d>0){const t=pick(Object.keys(KOI_T)),k=new Koi(t,true);koi.push(k);discover('koi_'+t);}else goAway(lastLive(koi));}},
     {l:'FROG',v:()=>liveN(frogs),f:d=>{if(d>0){frogs.push(new Frog(frogs.length,true));discover('frog');}else goAway(lastLive(frogs));}},
     {l:'CRAWFISH',v:()=>liveN(craws),f:d=>{if(d>0){const c=makeCraw(true);craws.push(c);discover(crawDex(c));}else goAway(lastLive(craws));}},
@@ -2401,7 +2418,7 @@ function cheatRows(){const KT=Object.keys(KOI_ALL),kt=KT[cheatKoi%KT.length];
     {l:'DRAGONFLY',v:()=>liveN(flies),f:d=>{CH.lock.fly=1;if(d>0){flies.push(new Fly(pick(FLYC),true));discover('dragonfly');}else goAway(lastLive(flies));}},
     {l:'TADPOLES',v:()=>tads.length,f:d=>{if(d>0){const p=shallowSpot()||randWater(6);for(let k=0;k<3;k++)tads.push({x:p[0]+rand(-3,3),y:p[1]+rand(-2,2),a:rand(0,TAU),v:0,ph:rand(0,TAU),age:0,hx:p[0],hy:p[1],wt:0,sc:0});discover('tadpole');}else tads.splice(-3);}},
     {l:'AERATORS',v:()=>S.aer,f:d=>{S.aer=clamp(S.aer+d,0,4);placeAerators();}},
-    {l:'KOI LIMIT',v:()=>CH.nocap?'OFF':koiCap(),f:()=>{CH.nocap=CH.nocap?0:1;}}]};
+    {l:'LIMITS',v:()=>CH.nocap?'OFF':'ON',f:()=>{CH.nocap=CH.nocap?0:1;}}]});
   if(cheatPg===1)return spawnRows();
   if(cheatPg===2)return {t:'KOI AND GROWTH',cols:1,rows:[
     {l:KOI_MY[kt]!==undefined?'PICK KOI  MYTHIC':'PICK KOI',v:()=>(KOI_MY[kt]!==undefined?'* ':'')+(KOI_NAME[kt]||kt).toUpperCase(),w:132,f:d=>{cheatKoi=(cheatKoi+d+KT.length)%KT.length;}},
@@ -2467,7 +2484,7 @@ function spawnList(){const L=[],live=a=>a.filter(o=>!o.leaving).length;
   return L;}
 function spawnRows(){const L=spawnList();spwI=(spwI+L.length)%L.length;const e=L[spwI];
   const jump=g=>{const i=L.findIndex(q=>q.g===g);if(i>=0)spwI=i;};
-  const go=n=>{let k=0;for(;k<n;k++)if(e.add()===false)break;const nn=e.n.replace('* ','').toLowerCase();if(k)toast(k>1?'Spawned '+k+' x '+nn:'Spawned '+nn,PC('#a8e070'));else toast('There can only be one '+e.n.toLowerCase(),PC('#f08a6a'));};
+  const go=n=>{let k=0,crowd=0;for(;k<n;k++){if(!roomFor(0)||(!CH.nocap&&pondLoad()>=LOAD_MAX)){crowd=1;break;}if(e.add()===false)break;}const nn=e.n.replace('* ','').toLowerCase();if(crowd&&!k)toast('Pond is full - set LIMITS to OFF on the first page to go past it',PC('#f08a6a'));else if(k)toast(k>1?'Spawned '+k+' x '+nn:'Spawned '+nn,PC('#a8e070'));else toast('There can only be one '+e.n.toLowerCase(),PC('#f08a6a'));};
   return {t:'SPAWNER',cols:1,rows:[
     {l:e.g+'  '+(spwI+1)+'/'+L.length,v:()=>(e.g==='MYTHIC'?'* ':'')+e.n,w:150,f:d=>{spwI+=d;}},
     {l:'JUMP TO',b:'WILD',f:()=>jump('WILD'),b2:'KOI',f2:()=>jump('KOI'),b3:'MYTHIC',f3:()=>jump('MYTHIC'),b4:'TURTLE',f4:()=>jump('TURTLE')},
@@ -2711,7 +2728,7 @@ function panelTap(ix,iy){
   if(ix<PN.x||iy<PN.y||ix>PN.x+PN.w||iy>PN.y+PN.h||(ix>PN.x+PN.w-18&&iy<PN.y+16)){panelOpen=false;sfx('close');return;}
 
   for(const r of panelRows()){if(ix>=r.x&&ix<r.x+r.w&&iy>=r.y&&iy<r.y+r.h){const s=r.s,n=s.n();
-    if(n>=s.max){toast(s.name+' is full');return;}if(health<s.thr){toast('Needs pond health '+s.thr,PC('#f08a6a'));return;}
+    if(n>=s.max){toast(s.name+' is full');return;}if(!roomFor(SHOPW[s.name]||0)){toast('The pond is crowded - sell an animal to make room',PC('#f08a6a'));return;}if(health<s.thr){toast('Needs pond health '+s.thr,PC('#f08a6a'));return;}
     const c=s.cost();if(s.can&&s.cost()<=S.rip&&!s.can())return;if(!canAfford(c))return;S.rip-=c;sfx('buy');s.buy();goalAdd('buy',1);if(s.name==='KOI'&&koi.length)koi[koi.length-1].paid=c;if(s.name==='CRAWFISH'&&craws.length)craws[craws.length-1].paid=c;if(s.name==='TURTLE'&&turtles.length)turtles[turtles.length-1].paid=c;if(s.name==='DUCK'&&ducks.length)ducks[ducks.length-1].paid=c;if((s.name==='SHUBUNKIN'||s.name==='ORFE')&&fishes.length)fishes[fishes.length-1].paid=c;return;}}
   const rm={x:PN.x+74,y:PN.y+PN.h-17,w:78,h:12};
   if(panelTab==='health'&&resetArm<=0&&ix>=rm.x&&ix<rm.x+rm.w&&iy>=rm.y&&iy<rm.y+rm.h){panelOpen=false;tool='remove';hintT=8;cv.style.cursor='none';sfx('click');return;}
@@ -2841,7 +2858,7 @@ function drawHUD(){
     if(out>.05){rect(x,y,w,11,UI.dk);rect(x,y+10,w,1,PC('#2a2636'));rect(x+1,y+2,2,7,t.c);text(t.m,x+7,y+3,t.c);}}
 }
 const SHOP_INFO={CRAWFISH:['crawfish','Tidies the pond floor'],FROG:['frog','Eats bugs - needs a perch'],KOI:['koi_kohaku','The stars - they grow up'],DUCK:['duck','Mallard pair - eats algae'],SHUBUNKIN:['shubunkin','Calico goldfish - grows a long tail'],ORFE:['orfe','Fast gold fish - swim in groups'],
-  TURTLE:['turtle','Two adults hatch a baby'],SALAMANDER:['lizard','Swims, creeps, eats bugs'],AERATOR:[null,'Bubbles add oxygen']};
+  TURTLE:['turtle','Two adults hatch a baby'],SALAMANDER:['lizard','Swims, creeps, eats bugs'],'HERMIT CRAB':['hermit','Scuttles on the bank - 5 kinds'],AERATOR:[null,'Bubbles add oxygen']};
 let panelTab='health';
 const TAB_H={x:0,y:5,w:52,h:14},TAB_S={x:0,y:5,w:44,h:14};
 function tabRects(){return {h:{x:PN.x+178,y:PN.y+5,w:52,h:14},s:{x:PN.x+232,y:PN.y+5,w:44,h:14}};}
@@ -2878,19 +2895,21 @@ function drawPanel(){
     const hs='BUY ANIMALS IN THE SHOP';text(hs,x+182,y+176,PC('#8ea0c8'));{const nv=KOI_TYPES.filter(t=>S.seen&&S.seen['koi_'+t]).length;text('KOI COLLECTION '+nv+'/'+KOI_TYPES.length+' - SEE JOURNAL',x+182,y+186,PC('#8ea0c8'));}}
   else{
     // shop cards: icon, name, count, what it does, price
-    for(const r of panelRows()){const s2=r.s,n=s2.n(),full=n>=s2.max,locked=health<s2.thr,c=s2.cost(),ok=!full&&!locked&&S.rip>=c,info=SHOP_INFO[s2.name]||[null,''];
+    for(const r of panelRows()){const s2=r.s,n=s2.n(),full=n>=s2.max||!roomFor(SHOPW[s2.name]||0),locked=health<s2.thr,c=s2.cost(),ok=!full&&!locked&&S.rip>=c,info=SHOP_INFO[s2.name]||[null,''];
       const hov=hoverPos&&hoverPos.x>=r.x&&hoverPos.x<r.x+r.w&&hoverPos.y>=r.y&&hoverPos.y<r.y+r.h&&ok;
       panel(r.x,r.y,r.w,r.h,hov);rect(r.x+3,r.y+3,22,r.h-6,PC(locked?'#1a1628':'#1e2a3a'));
       if(!info[0])drawAeratorIcon(r.x+14,r.y+r.h/2);
       if(locked||full)for(let yy2=r.y+1;yy2<r.y+r.h-1;yy2++)for(let xx=r.x+1;xx<r.x+r.w-1;xx++)mul(xx,yy2,.8);
       text(s2.name,r.x+30,r.y+5,locked?UI.dim:UI.ink,UI.dk);text(n+'/'+s2.max,r.x+30+tw(s2.name)+5,r.y+5,UI.dim);
       text(info[1].toUpperCase(),r.x+30,r.y+13,locked?PC('#5e5878'):PC('#a8a0c0'));
-      const rt=full?'FULL':locked?'AT HEALTH '+s2.thr:String(c),rw=tw(rt);
+      const rt=full?(n>=s2.max?'FULL':'NO ROOM'):locked?'AT HEALTH '+s2.thr:String(c),rw=tw(rt);
       if(!full&&!locked){drawDrop(r.x+r.w-rw-12,r.y+r.h-11);text(rt,r.x+r.w-rw-6,r.y+r.h-11,S.rip>=c?PC('#bfe6f6'):UI.red,UI.dk);}else text(rt,r.x+r.w-rw-6,r.y+r.h-11,locked?UI.red:UI.dim,UI.dk);}}
   // footer
   if(panelTab==='health'){const rb={x:x+10,y:y+PN.h-17,w:58,h:12};panel(rb.x,rb.y,rb.w,rb.h,resetArm>0);text(resetArm>0?'SURE?':'NEW POND',rb.x+6,rb.y+4,resetArm>0?UI.red:UI.dim);
     if(resetArm>0)text('Tap again to start over - this erases your pond',rb.x+rb.w+6,rb.y+4,UI.red);else{const rm={x:x+74,y:y+PN.h-17,w:78,h:12};panel(rm.x,rm.y,rm.w,rm.h);text('REMOVE ITEMS',rm.x+5,rm.y+4,PC('#f0a090'));}}
-  else{const sk={x:x+10,y:y+PN.h-17,w:62,h:12};panel(sk.x,sk.y,sk.w,sk.h);text('SELL ANIMALS',sk.x+7,sk.y+4,PC('#f0d070'));}
+  else{const sk={x:x+10,y:y+PN.h-17,w:62,h:12};panel(sk.x,sk.y,sk.w,sk.h);text('SELL ANIMALS',sk.x+7,sk.y+4,PC('#f0d070'));
+    {const ld=Math.min(1,pondLoad()/LOAD_MAX),bx=x+Math.round(PN.w/2)-34,by=y+PN.h-13,col=ld>.9?UI.red:ld>.7?PC('#f8b070'):PC('#a8e070');
+     text('POND SPACE',bx-tw('POND SPACE')-5,by-1,UI.dim);rect(bx,by,60,5,PC('#1a1728'));rect(bx,by,Math.round(60*ld),5,col);text7(Math.round(ld*100)+'%',bx+64,by-1,col);}}
   if(resetArm<=0||panelTab!=='health'){
     const s3='Ripples: '+Math.floor(S.rip);drawDrop(x+PN.w-tw(s3)-18,y+PN.h-13);text(s3,x+PN.w-tw(s3)-10,y+PN.h-13,PC('#bfe6f6'));}
 }
@@ -3565,6 +3584,7 @@ function update(dt){
   for(const f of frogs)f.update(dt);frogs=frogs.filter(f=>!f.dead);
   for(const d of flies)d.update(dt);flies=flies.filter(f=>!f.dead);updGnats(dt);
   updWaves(dt);
+  {const cap=CH.auto?20:40;if(ripples.length>cap)ripples.splice(0,ripples.length-cap);}
   for(let k=ripples.length-1;k>=0;k--){const r=ripples[k];r.r+=r.spd*dt*(1-r.r/r.max*.6);if(r.r>=r.max*.98)ripples.splice(k,1);}
   for(let k=drops.length-1;k>=0;k--){const d=drops[k];d.vz-=150*dt;d.z+=d.vz*dt;d.x+=d.vx*dt;d.y+=d.vy*dt;if(d.z<0){drops.splice(k,1);if(!d.dust&&isWater(d.x,d.y)&&Math.random()<.3)ripple(d.x,d.y,2.5,.7,6);}}
   updFood(dt);updFeeding(dt);
@@ -3625,7 +3645,7 @@ function lightPass(){
    if(SHwi!==WI||k2!==SHk){SHwi=WI;SHk=k2;if(!SHa||SHa.length!==WI.length){SHa=new Uint8Array(WI.length);SHb=new Uint8Array(WI.length);}
      for(let k=0;k<WI.length;k++){const i=WI[k],x=i%W,y=(i/W)|0,lv=stile[((y+soy)&127)*ST+((x+sox)&127)],v=lv+(bay(x,y)-.5)*.05;SHa[k]=lv>.56?2:lv>.52?1:0;SHb[k]=v>.56?2:v>.52?1:0;}}}
   {const ci=(dayAmt*(1-rain*.7)*.9+.08)*(1-murk*.55);
-   if(ci>.02&&!CH.lite){const ft=T*3.2,fi=Math.floor(ft),fr=ft-fi,A0=causA[fi%CF],A1=causA[(fi+1)%CF],gt=T*2.6,gi=Math.floor(gt),gr=gt-gi,B0=causB[gi%CF],B1=causB[(gi+1)%CF];
+   if(ci>.02&&!CH.lite&&!CH.auto){const ft=T*3.2,fi=Math.floor(ft),fr=ft-fi,A0=causA[fi%CF],A1=causA[(fi+1)%CF],gt=T*2.6,gi=Math.floor(gt),gr=gt-gi,B0=causB[gi%CF],B1=causB[(gi+1)%CF];
     for(let y=0;y<H;y++)cRow[y]=Math.sin(y*.09+T*1.4)*2.2+Math.sin(y*.031-T*.7)*1.5;for(let x=0;x<W;x++)cCol[x]=Math.sin(x*.075+T*1.15)*2+Math.sin(x*.027+T*.6)*1.4;
     const ax=T*1.3,ay=T*.6,bx=-T*.9,by=T*1.1,sox=(T*2.2)|0,soy=(T*1.1)|0;
     if(CQwi!==WI||!CQ||CQ.length!==WI.length){CQ=new Uint8Array(WI.length);CQwi=WI;}
@@ -3638,14 +3658,14 @@ function lightPass(){
       const q=Math.floor(amt/4+bay(x,y))*4;CQ[k]=q>0?Math.min(255,q):0;}
    }
    // one pass adds the caustic light and the shimmer shading
-   const CQx=ci>.02&&!CH.lite&&CQ&&CQ.length===WI.length?CQ:null,ss=.35+.65*dayAmt,m2=1-.2*ss,m1=1-.1*ss;
+   const CQx=ci>.02&&!CH.lite&&!CH.auto&&CQ&&CQ.length===WI.length?CQ:null,ss=.35+.65*dayAmt,m2=1-.2*ss,m1=1-.1*ss;
    for(let k=0;k<WI.length;k++){const q=CQx?CQx[k]:0,sh=SHb[k];if(!q&&!sh)continue;const i=WI[k],c=fb[i];let r=c&255,g=(c>>8)&255,b=(c>>16)&255;
      if(q){r+=q*.92;g+=q;b+=q*.5;}if(sh){const m=sh===2?m2:m1;r*=m;g*=m;b*=m;}
      fb[i]=(0xff000000|((b>255?255:b)<<16)|((g>255?255:g)<<8)|(r>255?255:r))>>>0;}}
 }
 function reflPass(){
   if(RFwi!==WI){RFwi=WI;const a=[];for(let k=0;k<WI.length;k++)if(WREF[WI[k]]<44)a.push(WI[k]);RFI=Int32Array.from(a);}
-  if(!CH.lite){const sky=dayAmt*(1-rain*.6),wob=T*1.3;for(let k=0;k<RFI.length;k++){const i=RFI[k],r=WREF[i],x=i%W,y=(i/W)|0;
+  if(!CH.lite&&!CH.auto){const sky=dayAmt*(1-rain*.6),wob=T*1.3;for(let k=0;k<RFI.length;k++){const i=RFI[k],r=WREF[i],x=i%W,y=(i/W)|0;
       if(r<16){const f=(1-r/16),rip=SINT[((y*.9+wob+x*.05)*651.9|0)&4095]>.6?.7:1;mixI(i,24,40,26,(.38*f*f)*rip);if(r<3)mulI(i,.86);}
       else if(sky>.05&&r<44){const f=(1-(r-16)/28)*.08*sky;if(((x+y*3+((T*2)|0))%9)>2)mixI(i,168,186,190,f);}}}
 }
@@ -3748,7 +3768,7 @@ function render(){
  addEventListener('orientationchange',onResize);addEventListener('resize',onResize);}
 try{if(sessionStorage.getItem('pp.resume')){sessionStorage.removeItem('pp.resume');gameState='play';cam.z=cam.tz=DEFAULT_Z;cam.x=CX;cam.y=CY;clampCam();}}catch(e){}
 let last=0;
-function frame(now){requestAnimationFrame(frame);if(now-last<1000/90)return;/* skip only the in-between frames of a 120Hz screen; tolerant of timing jitter at 60Hz */const dt=Math.min(.05,(now-last)/1000||.016);last=now;{const u0=performance.now();for(let k=0;k<(gameState==='play'?CH.spd:1);k++)update(dt);TMS.upd=(TMS.upd||0)*.9+(performance.now()-u0)*.1;}render();{const nw=performance.now(),ms=nw-(CH.lt||nw-16.7);CH.lt=nw;CH.fps=CH.fps?CH.fps*.95+50/Math.max(1,ms):60;}}
+function frame(now){requestAnimationFrame(frame);if(now-last<1000/90)return;/* skip only the in-between frames of a 120Hz screen; tolerant of timing jitter at 60Hz */const dt=Math.min(.05,(now-last)/1000||.016);last=now;const u0=performance.now(),u1=(()=>{for(let k=0;k<(gameState==='play'?CH.spd:1);k++)update(dt);return performance.now();})();TMS.upd=(TMS.upd||0)*.9+(u1-u0)*.1;render();perfGuard(performance.now()-u0,dt);{const nw=performance.now(),ms=nw-(CH.lt||nw-16.7);CH.lt=nw;CH.fps=CH.fps?CH.fps*.95+50/Math.max(1,ms):60;}}
 loadOrNew();
 for(let k=0;k<30;k++)update(1/30);render();requestAnimationFrame(t=>{last=t;requestAnimationFrame(frame);});
 window.__pond={S,get menuBox(){return menuBox},get lizard(){return lizard},sellAt:(x,y)=>sellAt(x,y),get minnows(){return minnows},get school(){return school},get craws(){return craws},get cam(){return cam},get W(){return W},get H(){return H},get kSel(){return kSel},cheat:{rows:()=>cheatRows(),spawnList,set spwI(v){spwI=v;},set pg(v){cheatPg=v;},CH},testRocks(list){rocks.length=0;for(const q of list)rocks.push(q);rebuildAfterRocks();},testFalls(){const p=pondPt(-PI/2,1.12);decor.push({t:'falls',x:Math.round(p[0]),y:Math.round(p[1]),seed:1,lvl:1,rt:0});},startDragon,get dragon(){return dragon},get endOpen(){return endOpen},set rankOpen(v){rankOpen=v},set tier(v){S.tier=v},tierReqs,get nests(){return nests},get courting(){return courting},set jTab(v){jTab=v;jSel=0;},set jSel(v){jSel=v},openJournal,get koiCap(){return koiCap()},breedState,set day(v){S.day=v;seasonSnap();},get season(){return season},get snowAmt(){return snowAmt},set snowAmt(v){snowAmt=v;},get health(){return health},get koi(){return koi},get lizardObj(){return lizard},get turtleObj(){return turtles[0]},get turtles(){return turtles},get ducks(){return ducks},get tads(){return tads},get eggs(){return eggs},layEggs,addKoi:(t,g,x,y,bf)=>{const k=new Koi(t,false,g,!!bf);k.x=x;k.y=y;k.a=0;k.st=999;koi.push(k);return k;},set hour(v){hour=v},tap,update,render,save,SHOP,selectTool,get panel(){return panelOpen},set panel(v){panelOpen=v},
