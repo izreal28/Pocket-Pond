@@ -2377,13 +2377,15 @@ function drawKoiMark(){if(!kCardOn())return;const k=kSel;let mx,my;if(kKind==='k
 function kCardTap(ix,iy){if(!kCardOn())return false;const r=kCardRect();if(ix<r.x||ix>=r.x+r.w||iy<r.y||iy>=r.y+r.h)return false;
   const c=kCardX();if(ix>=c.x-4&&ix<c.x+c.w+4&&iy>=c.y-4&&iy<c.y+c.h+4){kSel=null;sfx('close');}return true;}
 // ================= cheat menu ("=" key): fine-tune everything =================
-const CH={grow:1,spd:1,nocap:0,lock:{},ff:null,fps:0,showfps:(()=>{try{return localStorage.getItem('pp.fps')==='1';}catch(e){return false;}})()},CH_GROW=[1,2,5,10,25,100],CH_SPD=[1,2,4,8],CH_HP=[null,0,25,50,75,100];
+const CH={grow:1,spd:1,nocap:0,lock:{},ff:null,fps:0,lite:(()=>{try{return localStorage.getItem('pp.lite')==='1';}catch(e){return false;}})(),showfps:(()=>{try{return localStorage.getItem('pp.fps')==='1';}catch(e){return false;}})()},CH_GROW=[1,2,5,10,25,100],CH_SPD=[1,2,4,8],CH_HP=[null,0,25,50,75,100];
 let cheatPg=0,cheatKoi=0;
 const liveN=a=>a.filter(o=>!o.leaving).length,lastLive=a=>{for(let i=a.length-1;i>=0;i--)if(!a[i].leaving)return a[i];return null;};
 const goAway=o=>{if(!o)return;if(o.leave)o.leave();else o.leaving=.01;};
 const cyc=(arr,v,d)=>arr[(arr.indexOf(v)+d+arr.length)%arr.length];
 function cheatFish(t,d){if(d>0){fishes.push(makeFish(t,true));discover(t==='shub'?'shubunkin':'orfe');}else goAway(lastLive(fishes.filter(f=>f.t===t)));}
-function drawFPS(){if(!CH.showfps||gameState!=='play')return;const s='FPS '+Math.round(CH.fps||0),w=tw7(s)+8,x=Math.round(W/2-w/2);panel(x,4,w,13,false);text7(s,x+4,7,CH.fps<40?PC('#f08a6a'):PC('#a8e070'));}
+function drawFPS(){if(!CH.showfps||gameState!=='play')return;const s='FPS '+Math.round(CH.fps||0)+(CH.lite?' LOW':''),w=tw7(s)+8,x=Math.round(W/2-w/2);panel(x,4,w,13,false);text7(s,x+4,7,CH.fps<40?PC('#f08a6a'):PC('#a8e070'));
+  const f=k=>(TMS[k]||0).toFixed(1),t2='WATER '+f('base')+' FISH '+f('life')+' LIGHT '+f('caus')+' TOP '+f('surf')+' GRADE '+f('light')+' UI '+f('ui')+' DRAW '+f('blit')+' SIM '+f('upd'),w2=tw7(t2)+8,x2=Math.round(W/2-w2/2);
+  panel(x2,19,w2,13,false);text7(t2,x2+4,22,PC('#d8d0e8'));}
 function cheatRows(){const KT=Object.keys(KOI_ALL),kt=KT[cheatKoi%KT.length];
   if(cheatPg===0)return {t:'ANIMALS',cols:2,rows:[
     {l:'KOI',v:()=>koiCount(),f:d=>{if(d>0){const t=pick(Object.keys(KOI_T)),k=new Koi(t,true);koi.push(k);discover('koi_'+t);}else goAway(lastLive(koi));}},
@@ -2407,8 +2409,11 @@ function cheatRows(){const KT=Object.keys(KOI_ALL),kt=KT[cheatKoi%KT.length];
     {l:'GROW ALL TO ADULT',b:'GROW',f:()=>{let n=0;for(const k of koi)if(!k.leaving&&k.g<2){k.g=2;n++;}for(const f of fishes)if(!f.leaving&&f.g<2){f.g=2;n++;}for(const t of turtles)if(t.baby){t.baby=false;n++;}for(const t of tads)t.age=.999;goalAdd('grow',n);toast(n?n+' animals grew up!':'Everyone is already full size',PC('#a8e070'));}},
     {l:'GROWTH SPEED',v:()=>'x'+CH.grow,f:d=>{CH.grow=cyc(CH_GROW,CH.grow,d);}},
     {l:'BREED KOI NOW',b:'BREED',f:()=>{const st=breedState();if(st!=='READY'){toast('Breeding: '+st.toLowerCase(),PC('#f08a6a'));return;}S.breedT=0;toast('Two koi are courting...',PC('#f8b070'));}},
-    {l:'UNLOCK KOI JOURNAL',b:'ALL',f:()=>{for(const t of KT)discover('koi_'+t);toast('Every koi is now in your journal',PC('#f8d860'));}},
-    {l:'FPS COUNTER',v:()=>CH.showfps?'ON':'OFF',f:()=>{CH.showfps=!CH.showfps;try{localStorage.setItem('pp.fps',CH.showfps?'1':'0');}catch(e){}}}]};
+    {l:'UNLOCK KOI JOURNAL',b:'ALL',f:()=>{for(const t of KT)discover('koi_'+t);toast('Every koi is now in your journal',PC('#f8d860'));}}]};
+  if(cheatPg===4)return {t:'PERFORMANCE',cols:1,rows:[
+    {l:'FPS + TIMINGS',v:()=>CH.showfps?'ON':'OFF',f:()=>{CH.showfps=!CH.showfps;try{localStorage.setItem('pp.fps',CH.showfps?'1':'0');}catch(e){}}},
+    {l:'LOW GRAPHICS',v:()=>CH.lite?'ON':'OFF',f:()=>{CH.lite=!CH.lite;try{localStorage.setItem('pp.lite',CH.lite?'1':'0');}catch(e){}}},
+    {l:'NOW: FPS '+Math.round(CH.fps||0),b:'RESET',f:()=>{for(const k in TMS)delete TMS[k];CH.fps=0;}}]};
   return {t:'POND AND TIME',cols:1,rows:[
     {l:'RIPPLES',v:()=>Math.floor(S.rip),w:60,f:d=>{S.rip=Math.max(0,S.rip+d*1000);}},
     {l:'LOCK HEALTH',v:()=>forceH===null?'OFF':forceH,f:d=>{forceH=cyc(CH_HP,forceH,d);}},
@@ -2417,7 +2422,7 @@ function cheatRows(){const KT=Object.keys(KOI_ALL),kt=KT[cheatKoi%KT.length];
     {l:'SKIP TO MORNING',b:'NEXT DAY',f:()=>{newDay();hour=7;}},
     {l:'SEASON: '+SEA_NAME[season],b:'NEXT',f:()=>{const s0=season;for(let k=0;k<30&&seasonOf(S.day)===s0;k++)newDay();hour=7;}},
     {l:'RAIN',v:()=>rainTarget>0?'ON':'OFF',f:()=>{if(rainTarget>0){rainTarget=0;rainBase=0;}else{rainTarget=rainBase=.8;}}}]};}
-const CH_PAGES=4,CH_RH=19;
+const CH_PAGES=5,CH_RH=19;
 function cheatLayout(){const {x,y}=mboxRect(),pg=cheatRows(),cw=Math.floor((MBOX.w-20)/pg.cols),out=[];
   pg.rows.forEach((r,i)=>{const c=Math.floor(i/7),k=i%7,cx=x+10+c*cw,ry=y+32+k*CH_RH,right=cx+cw-(pg.cols>1&&c===0?8:2),o={r,cx,ry,right};
     if(r.b){o.bs=[];let rx=right;const labs=[r.b,r.b2,r.b3,r.b4].filter(Boolean),fs=[r.f,r.f2,r.f3,r.f4];for(let q=labs.length-1;q>=0;q--){const bw=tw7(labs[q])+12;rx-=bw;o.bs.unshift({x:rx,y:ry,w:bw,h:13,lab:labs[q],f:fs[q]});rx-=4;}}
@@ -3599,9 +3604,12 @@ function drawLeaf(l,sx,sy){const c=C(l.c),ca=Math.cos(l.a),sa=Math.sin(l.a),fade
 
 const ALGC=C('#4a7442'),ALGC2=C('#365a36'),MURKC=C('#5c6a3c');
 // render caches: water base, shimmer pattern and reflection pixel list are rebuilt only when their inputs change
+const SINT=new Float32Array(4096);for(let i=0;i<4096;i++)SINT[i]=Math.sin(i/4096*Math.PI*2);
+// per-stage frame timings for the FPS counter (only measured while it is on)
+const TMS={};let TM0=0;function tm(k){if(!CH.showfps)return;const n=performance.now();TMS[k]=(TMS[k]||0)*.9+(n-TM0)*.1;TM0=n;}
 let WB=null,WBkey='',RFN=0,CQ=null,CQwi=null,SHk='',SHa=null,SHb=null,SHwi=null,RFI=null,RFR=null,RFwi=null;
 function render(){
-  RFN++;
+  RFN++;TM0=performance.now();
   const L=lightAt(hour),lum=(L[0]+L[1]+L[2])/3;dayAmt=clamp((lum-.45)/.45,0,1);nightAmt=clamp((.75-lum)/.35,0,1);
   // algae + murk scale with water clarity
   {const th=.71-murk*.32,th2=th+.07,wt=waterTier(healthShown),wS=seaTint(wt[1]),wD=seaTint(wt[2]),wA=wt[3];
@@ -3614,13 +3622,13 @@ function render(){
      // deeper water: the middle of the pond falls away into a darker blue-green
      if(t>.25)mulI(i,1-.2*(t-.25)/.75);}}
    if(!WB||WB.length!==fb.length)WB=new Uint32Array(fb.length);WB.set(fb);}}
-  drawSubmerged();drawNests();
-  drawTads();drawHermit('water');drawCraws();drawAerators();drawTurtle();drawMinnows();drawBrowns();drawFish();for(const k of koi)k.drawShadow();for(const k of koi)k.draw();
+  tm('base');drawSubmerged();drawNests();
+  drawTads();drawHermit('water');drawCraws();drawAerators();drawTurtle();drawMinnows();drawBrowns();drawFish();for(const k of koi)k.drawShadow();for(const k of koi)k.draw();tm('life');
   {const sox=(T*2.2)|0,soy=(T*1.1)|0,k2=sox+','+soy;
    if(SHwi!==WI||k2!==SHk){SHwi=WI;SHk=k2;if(!SHa||SHa.length!==WI.length){SHa=new Uint8Array(WI.length);SHb=new Uint8Array(WI.length);}
      for(let k=0;k<WI.length;k++){const i=WI[k],x=i%W,y=(i/W)|0,lv=stile[((y+soy)&127)*ST+((x+sox)&127)],v=lv+(bay(x,y)-.5)*.05;SHa[k]=lv>.56?2:lv>.52?1:0;SHb[k]=v>.56?2:v>.52?1:0;}}}
   {const ci=(dayAmt*(1-rain*.7)*.9+.08)*(1-murk*.55);
-   if(ci>.02){const ft=T*3.2,fi=Math.floor(ft),fr=ft-fi,A0=causA[fi%CF],A1=causA[(fi+1)%CF],gt=T*2.6,gi=Math.floor(gt),gr=gt-gi,B0=causB[gi%CF],B1=causB[(gi+1)%CF];
+   if(ci>.02&&!CH.lite){const ft=T*3.2,fi=Math.floor(ft),fr=ft-fi,A0=causA[fi%CF],A1=causA[(fi+1)%CF],gt=T*2.6,gi=Math.floor(gt),gr=gt-gi,B0=causB[gi%CF],B1=causB[(gi+1)%CF];
     for(let y=0;y<H;y++)cRow[y]=Math.sin(y*.09+T*1.4)*2.2+Math.sin(y*.031-T*.7)*1.5;for(let x=0;x<W;x++)cCol[x]=Math.sin(x*.075+T*1.15)*2+Math.sin(x*.027+T*.6)*1.4;
     const ax=T*1.3,ay=T*.6,bx=-T*.9,by=T*1.1,sox=(T*2.2)|0,soy=(T*1.1)|0;
     if(CQwi!==WI||!CQ||CQ.length!==WI.length){CQ=new Uint8Array(WI.length);CQwi=WI;}
@@ -3631,8 +3639,13 @@ function render(){
       const c=(va*.5+vb*.5)*.75+va*vb*.7;if(c<.07){CQ[k]=0;continue;}
       const dd=dist[i],depth=dd<8?1:dd<34?1-(dd-8)/26*.85:.15,sh=SHa[k],shade=sh===2?.25:sh===1?.6:1,amt=c*ci*depth*shade*52;
       const q=Math.floor(amt/4+bay(x,y))*4;CQ[k]=q>0?Math.min(255,q):0;}
-    for(let k=0;k<WI.length;k++){const q=CQ[k];if(q)addI(WI[k],q*.92,q,q*.5);}}}
-  for(const r of ripples){const a=1-r.r/r.max,n=Math.max(8,r.r*7),s=34*a*r.str;
+   }
+   // one pass adds the caustic light and the shimmer shading
+   const CQx=ci>.02&&!CH.lite&&CQ&&CQ.length===WI.length?CQ:null,ss=.35+.65*dayAmt,m2=1-.2*ss,m1=1-.1*ss;
+   for(let k=0;k<WI.length;k++){const q=CQx?CQx[k]:0,sh=SHb[k];if(!q&&!sh)continue;const i=WI[k],c=fb[i];let r=c&255,g=(c>>8)&255,b=(c>>16)&255;
+     if(q){r+=q*.92;g+=q;b+=q*.5;}if(sh){const m=sh===2?m2:m1;r*=m;g*=m;b*=m;}
+     fb[i]=(0xff000000|((b>255?255:b)<<16)|((g>255?255:g)<<8)|(r>255?255:r))>>>0;}}
+  tm('caus');for(const r of ripples){const a=1-r.r/r.max,n=Math.max(8,r.r*7),s=34*a*r.str;
     for(let k=0;k<n;k++){const t=k/n*TAU,x=(r.x+Math.cos(t)*r.r)|0,y=(r.y+Math.sin(t)*r.r*.82)|0;if(isWater(x,y))addI(y*W+x,s,s,s*1.05);}
     if(r.r>3){const ir=r.r*.6;for(let k=0;k<n*.6;k++){const t=k/(n*.6)*TAU,x=(r.x+Math.cos(t)*ir)|0,y=(r.y+Math.sin(t)*ir*.82)|0;if(isWater(x,y))mulI(y*W+x,1-.12*a);}}}
   drawWaves();drawIce();
@@ -3644,10 +3657,9 @@ function render(){
   drawDucks();
   drawFood();
   drawStriders();
-  {const ss=.35+.65*dayAmt,m2=1-.2*ss,m1=1-.1*ss;for(let k=0;k<WI.length;k++){const c=SHb[k];if(c===2)mulI(WI[k],m2);else if(c===1)mulI(WI[k],m1);}}
   if(RFwi!==WI){RFwi=WI;const a=[];for(let k=0;k<WI.length;k++)if(WREF[WI[k]]<44)a.push(WI[k]);RFI=Int32Array.from(a);}
-  {const sky=dayAmt*(1-rain*.6),wob=T*1.3;for(let k=0;k<RFI.length;k++){const i=RFI[k],r=WREF[i],x=i%W,y=(i/W)|0;
-      if(r<16){const f=(1-r/16),rip=Math.sin(y*.9+wob+x*.05)>.6?.7:1;mixI(i,24,40,26,(.38*f*f)*rip);if(r<3)mulI(i,.86);}
+  if(!CH.lite){const sky=dayAmt*(1-rain*.6),wob=T*1.3;for(let k=0;k<RFI.length;k++){const i=RFI[k],r=WREF[i],x=i%W,y=(i/W)|0;
+      if(r<16){const f=(1-r/16),rip=SINT[((y*.9+wob+x*.05)*651.9|0)&4095]>.6?.7:1;mixI(i,24,40,26,(.38*f*f)*rip);if(r<3)mulI(i,.86);}
       else if(sky>.05&&r<44){const f=(1-(r-16)/28)*.08*sky;if(((x+y*3+((T*2)|0))%9)>2)mixI(i,168,186,190,f);}}}
   if(dayAmt>.5&&rain<.3){for(let k=0;k<45;k++){const slot=Math.floor(T*3+k*.37);const x=(hash(k,slot)*W)|0,y=(hash(k+99,slot)*H)|0;if(isWater(x,y)&&hash(k,slot+7)>.4){mix(x,y,[255,255,240],.85);mix(x+1,y,[255,255,240],.4);mix(x-1,y,[255,255,240],.4);}}}
   for(const l of leaves)if(l.st==='land')drawLeaf(l,l.x,l.y);
@@ -3666,7 +3678,7 @@ function render(){
   for(const l of leaves)if(l.st==='air'){mul(l.x+l.z*.3,l.y,.7);drawLeaf(l,l.x,l.y-l.z);}
   for(const r of rainP){if(r.sn){mix(r.x,r.y,[246,250,255],.9);if(r.big){mix(r.x+1,r.y,[236,242,250],.6);mix(r.x,r.y+1,[236,242,250],.6);}continue;}for(let k=0;k<4;k++)mix(r.x-r.vx*.004*k,r.y-r.vy*.004*k,[196,214,236],.42-k*.06);}
   for(const p of puffs){mix(p.x-1,p.y,[200,214,230],.5);mix(p.x+1,p.y-1,[200,214,230],.5);}
-  // lighting
+  tm('surf');// lighting
   const rr=lerp(1,.72,rain),rg=lerp(1,.76,rain),rb=lerp(1,.86,rain);
   for(let q=0;q<16;q++){const vf=1-q/15*.42;for(let v=0;v<256;v++){lr[q*256+v]=Math.min(255,v*L[0]*rr*vf);lg[q*256+v]=Math.min(255,v*L[1]*rg*vf);lb[q*256+v]=Math.min(255,v*L[2]*rb*vf);}}
   const sg=dayAmt*(1-rain*.85),gr=70*sg,gg=50*sg,gb=22*sg;
@@ -3674,11 +3686,14 @@ function render(){
   if(useLM){LM.fill(0);for(const l of lanterns){const I=nightAmt*lanFlick(l)*(1-rain*.35)*(1+(l.lvl||0)*.12),Rx=50+(l.lvl||0)*7,Ry=34+(l.lvl||0)*5,cx=l.x+.5,cy=l.y-2;
     for(let y=Math.floor(cy-Ry);y<=cy+Ry;y++){if(y<0||y>=H)continue;for(let x=Math.floor(cx-Rx);x<=cx+Rx;x++){if(x<0||x>=W)continue;
       const d=Math.hypot((x+.5-cx)/Rx,(y+.5-cy)/Ry);if(d>=1)continue;const f=(1-d)**1.5,q=Math.floor(f*6+bay(x,y))/6;if(q>0)LM[y*W+x]+=I*q*1.15;}}}}
-  for(let i=0;i<fb.length;i++){const c=fb[i],o=VIG[i]<<8;let r=lr[o+(c&255)],g=lg[o+((c>>8)&255)],b=lb[o+((c>>16)&255)];
+  if(!useLM&&sg<=0){for(let i=0,n=fb.length;i<n;i++){const c=fb[i],o=VIG[i]<<8;fb[i]=(0xff000000|(lb[o+((c>>16)&255)]<<16)|(lg[o+((c>>8)&255)]<<8)|lr[o+(c&255)])>>>0;}}
+  else if(!useLM){for(let i=0,n=fb.length;i<n;i++){const c=fb[i],o=VIG[i]<<8;let r=lr[o+(c&255)],g=lg[o+((c>>8)&255)],b=lb[o+((c>>16)&255)];const s=SUN[i];
+    if(s>0){r+=gr*s;g+=gg*s;b+=gb*s;if(r>255)r=255;if(g>255)g=255;if(b>255)b=255;}fb[i]=(0xff000000|(b<<16)|(g<<8)|r)>>>0;}}
+  else for(let i=0;i<fb.length;i++){const c=fb[i],o=VIG[i]<<8;let r=lr[o+(c&255)],g=lg[o+((c>>8)&255)],b=lb[o+((c>>16)&255)];
     const s=SUN[i];if(s>0&&sg>0){r=Math.min(255,r+gr*s);g=Math.min(255,g+gg*s);b=Math.min(255,b+gb*s);}
     if(useLM){const lm=LM[i];if(lm>0){const k=Math.min(1.4,lm);r=Math.min(255,r+(c&255)*k*1.35+k*34);g=Math.min(255,g+((c>>8)&255)*k*.92+k*18);b=Math.min(255,b+((c>>16)&255)*k*.4+k*3);}}
     fb[i]=(0xff000000|(b<<16)|(g<<8)|r)>>>0;}
-  if(nightAmt>0){
+  tm('light');if(nightAmt>0){
     {const na=nightAmt*.15;for(let k=0;k<WI.length;k++)mixI(WI[k],42,40,96,na);}
     const mx=332,my=92;for(let j=-5;j<=5;j++){const w=Math.sqrt(30-j*j)*1.8*(.75+.25*Math.sin(T*2+j*1.3));for(let x=-w;x<=w;x++){const X=(mx+x+Math.sin(T*1.5+j)*1.5)|0,Y=my+j*2;if(isWater(X,Y)&&Math.sin(x*.9+T*3+j*2)>-.3)add(X,Y,120*nightAmt*(1-rain*.8),132*nightAmt*(1-rain*.8),150*nightAmt*(1-rain*.8));}}
     for(const l of lanterns){const I=nightAmt*lanFlick(l)*(1-rain*.35),sp=lanSpr(l),w=sp[0].length,ox=l.x-(w>>1),oy=l.y-sp.length+1,wins=[];
@@ -3697,8 +3712,8 @@ function render(){
   if(gameState==='play'){drawRemoveMarks();drawGhost();drawKoiMark();}
   applyCam();
   if(gameState==='play'){const eo=a=>1-(1-a)**3;if(panelOpen){PN.y=PN_Y+Math.round((1-eo(panelA))*18);drawPanel();PN.y=PN_Y;}if(journalOpen){JN.y=PN_Y+Math.round((1-eo(journalA))*18);drawJournal();JN.y=PN_Y;}drawHUD();drawKoiCard();drawFPS();drawSparklesUI();drawSettings();drawRank();drawTut();drawEnd();drawMenuBox();drawConfirm();}else{drawTitle();drawSettings();drawMenuBox();drawConfirm();}
-  if(fade>0){const f=1-fade;for(let i=0;i<fb.length;i++)mulI(i,f);}
-  lowCtx.putImageData(img,0,0);ctx.imageSmoothingEnabled=false;ctx.drawImage(lowCv,0,0,cv.width,cv.height);
+  tm('ui');if(fade>0){const f=1-fade;for(let i=0;i<fb.length;i++)mulI(i,f);}
+  lowCtx.putImageData(img,0,0);ctx.imageSmoothingEnabled=false;ctx.drawImage(lowCv,0,0,cv.width,cv.height);tm('blit');
   if(gameState==='play'&&panelOpen&&panelTab==='shop'){PN.y=PN_Y+Math.round((1-(1-(1-panelA)**3))*18);drawShopHD(ctx,1-fade);PN.y=PN_Y;}
   if(gameState==='play'&&journalOpen){JN.y=PN_Y+Math.round((1-(1-(1-journalA)**3))*18);drawJournalHD(ctx,1-fade);JN.y=PN_Y;}
   if(gameState==='play'&&fade<=0)drawKoiCardHD(ctx);
@@ -3717,7 +3732,7 @@ function render(){
  addEventListener('orientationchange',onResize);addEventListener('resize',onResize);}
 try{if(sessionStorage.getItem('pp.resume')){sessionStorage.removeItem('pp.resume');gameState='play';cam.z=cam.tz=DEFAULT_Z;cam.x=CX;cam.y=CY;clampCam();}}catch(e){}
 let last=0;
-function frame(now){requestAnimationFrame(frame);if(now-last<1000/62)return;const dt=Math.min(.05,(now-last)/1000||.016);last=now;for(let k=0;k<(gameState==='play'?CH.spd:1);k++)update(dt);render();{const nw=performance.now(),ms=nw-(CH.lt||nw-16.7);CH.lt=nw;CH.fps=CH.fps?CH.fps*.95+50/Math.max(1,ms):60;}}
+function frame(now){requestAnimationFrame(frame);if(now-last<1000/62)return;const dt=Math.min(.05,(now-last)/1000||.016);last=now;{const u0=performance.now();for(let k=0;k<(gameState==='play'?CH.spd:1);k++)update(dt);TMS.upd=(TMS.upd||0)*.9+(performance.now()-u0)*.1;}render();{const nw=performance.now(),ms=nw-(CH.lt||nw-16.7);CH.lt=nw;CH.fps=CH.fps?CH.fps*.95+50/Math.max(1,ms):60;}}
 loadOrNew();
 for(let k=0;k<30;k++)update(1/30);render();requestAnimationFrame(t=>{last=t;requestAnimationFrame(frame);});
 window.__pond={S,get menuBox(){return menuBox},get lizard(){return lizard},sellAt:(x,y)=>sellAt(x,y),get minnows(){return minnows},get school(){return school},get craws(){return craws},get cam(){return cam},get W(){return W},get H(){return H},get kSel(){return kSel},cheat:{rows:()=>cheatRows(),spawnList,set spwI(v){spwI=v;},set pg(v){cheatPg=v;},CH},testRocks(list){rocks.length=0;for(const q of list)rocks.push(q);rebuildAfterRocks();},testFalls(){const p=pondPt(-PI/2,1.12);decor.push({t:'falls',x:Math.round(p[0]),y:Math.round(p[1]),seed:1,lvl:1,rt:0});},startDragon,get dragon(){return dragon},get endOpen(){return endOpen},set rankOpen(v){rankOpen=v},set tier(v){S.tier=v},tierReqs,get nests(){return nests},get courting(){return courting},set jTab(v){jTab=v;jSel=0;},set jSel(v){jSel=v},openJournal,get koiCap(){return koiCap()},breedState,set day(v){S.day=v;seasonSnap();},get season(){return season},get snowAmt(){return snowAmt},set snowAmt(v){snowAmt=v;},get health(){return health},get koi(){return koi},get lizardObj(){return lizard},get turtleObj(){return turtles[0]},get turtles(){return turtles},get ducks(){return ducks},get tads(){return tads},get eggs(){return eggs},layEggs,addKoi:(t,g,x,y,bf)=>{const k=new Koi(t,false,g,!!bf);k.x=x;k.y=y;k.a=0;k.st=999;koi.push(k);return k;},set hour(v){hour=v},tap,update,render,save,SHOP,selectTool,get panel(){return panelOpen},set panel(v){panelOpen=v},
