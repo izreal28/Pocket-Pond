@@ -173,7 +173,8 @@ function buildWorld(){
   WI=WI.filter(i=>!rockVis[i]);ICEI=ICEI.filter(i=>!rockVis[i]);
 }
 let rockVis=new Uint8Array(1);
-function paintBG(){
+let BGV=0;
+function paintBG(){BGV++;
   const rng=mulberry(777);if(rockVis.length!==W*H)rockVis=new Uint8Array(W*H);else rockVis.fill(0);
   const grass=['#2a5428','#346430','#3f7437','#4a843e','#589448','#68a452'].map(PC),shadeG=['#1c3a22','#22462a','#2a5230','#325e36','#3a6a3c','#447642'].map(PC);
   const BAY4=[0,8,2,10,12,4,14,6,3,11,1,9,15,7,13,5];
@@ -459,7 +460,7 @@ function updSeason(dt){season=seasonOf(S.day);for(let k=0;k<4;k++)sea[k]+=((k===
   if(season===3)snowAmt=Math.min(1,snowAmt+dt*(rain>.15?rain/30:1/500));else snowAmt=Math.max(0,snowAmt-dt/(season===0?45:20));S.snow=+snowAmt.toFixed(3);
   const key=sea.map(v=>Math.round(v*6)).join()+'|'+Math.round(snowAmt*10);if(key!==seaKey){seaKey=key;seasonGrade();}}
 // regrade the painted lawn for the season (only when the blend changes a notch, not every frame)
-function seasonGrade(){if(!bgBase)return;ensureSNN();const [sp,su,au,wi]=sea,sn=snowAmt;
+function seasonGrade(){BGV++;if(!bgBase)return;ensureSNN();const [sp,su,au,wi]=sea,sn=snowAmt;
   for(let i=0;i<W*H;i++){const c=bgBase[i];if(mask[i]===2){bg[i]=c;continue;}
     let r=c&255,g=(c>>8)&255,b=(c>>16)&255;const l=r*.3+g*.55+b*.15,n=SNN[i],grass=mask[i]===0;
     if(sp>.01&&grass){g*=1+.05*sp;r*=1-.02*sp;}
@@ -860,7 +861,11 @@ function updT(t,dt){const ts=t.baby?.55:1;{const TP=TURTLE_V[t.v];if(TP&&TP.myth
   if(t.surf<0&&!t.leaving){t.dep=Math.max(0,t.dep-dt*.4);t.rt-=dt;if(t.rt<0&&t.dep<.3){t.rt=1.3;ripple(t.x+Math.cos(t.a)*9,t.y+Math.sin(t.a)*9,7,.9,9);}
     if(t.surf<-9)t.surf=rand(14,26);}else t.dep=Math.min(1,t.dep+dt*.3);}
 function drawTurtle(){for(const t of turtles)drawT(t);}
-const TPC={};
+const TPC={},TPLUT={};
+// turtle shell patterns are worked out once per species and size, then looked up per pixel (much cheaper than recomputing every frame)
+function turtleLUT(v,TP,sc){const key=v+'|'+sc.toFixed(2);if(TPLUT[key])return TPLUT[key];const st=.2,nu=Math.ceil(7.4/st)*2+1,nw=Math.ceil(5.9/st)*2+1,a=new Array(nu*nw);
+  for(let j=0;j<nw;j++)for(let i=0;i<nu;i++){const u=(i-(nu-1)/2)*st,w=(j-(nw-1)/2)*st,se=Math.min(1,(u/7.2)**2+(w/5.7)**2);a[j*nu+i]=turtlePat(TP,u,w,se,.5/sc);}
+  return TPLUT[key]={get(u,w){const i=Math.round(u/st+(nu-1)/2),j=Math.round(w/st+(nw-1)/2);return (i<0||j<0||i>=nu||j>=nw)?null:a[j*nu+i];}};}
 function turtleCols(v){if(TPC[v])return TPC[v];const TP=TURTLE_V[v]||TURTLE_V.painted,o={};for(const k of ['shell','shellL','seam','rimD','rimR','skin','skinL','yl','red','eye'])o[k]=C(TP[k]);
   o.acc=C(TP.acc||TP.seam);o.acc2=C(TP.acc2||TP.shellL);o.glow=C(TP.glow||TP.seam);o.claw=C(v==='albino'?'#fff4e8':'#d8d0b0');o.web=o.skin.map(q=>q*.7);return TPC[v]=o;}
 let TBUF=null;
@@ -873,12 +878,13 @@ function drawT(t){const TP=TURTLE_V[t.v]||TURTLE_V.painted,K=turtleCols(t.v),sc=
   for(const g of legs){g.c=Math.cos(g.th);g.s=Math.sin(g.th);g.spr=g.open?g.sp:g.sp*.55;}
   const hx=8.3+ex2+(hs-1)*2+Math.max(0,Math.sin(ph))*.6-Math.min(1,Math.max(0,t.hide||0)*2)*3.4,hy=Math.sin(ph*.5)*.4+tr*.7,tw=Math.sin(ph*2.2)*.7;
   const tailL=hd==='snap'?4.2:1.9,tailX=-7.7-ex2-(hd==='snap'?2.2:0);
-  const Rr=Math.ceil(16*sc*Math.max(1,RX/7.2)+(hd==='snap'?3:0)),N=2*Rr+1;if(!TBUF||TBUF.n<N*N)TBUF={n:N*N,c:new Int32Array(N*N*3),g:new Uint8Array(N*N),on:new Uint8Array(N*N)};
-  const BC=TBUF.c,BG=TBUF.g,ON=TBUF.on;ON.fill(0,0,N*N);
+  const Rr=Math.ceil(16*sc*Math.max(1,RX/7.2)+(hd==='snap'?3:0)),N=2*Rr+1;if(t._id===undefined)t._id=(Math.random()*2)|0;let TB=t._tb;const fresh=!TB||TB.N!==N||((RFN+t._id)&1)===0;if(!TB||TB.N!==N)TB=t._tb={N,c:new Int32Array(N*N*3),g:new Uint8Array(N*N),on:new Uint8Array(N*N)};
+  const BC=TB.c,BG=TB.g,ON=TB.on;if(fresh)ON.fill(0,0,N*N);const LUT=turtleLUT(t.v,TP,sc);
   const cx0=Math.round(t.x),cy0=Math.round(t.y);
-  for(let y=-Rr;y<=Rr;y++)for(let x=-Rr;x<=Rr;x++){const lx=(x*ca+y*sa)/sc,ly=(-x*sa+y*ca)/sc-sway,light=clamp(-(x+y*1.2)/(Rr*1.4),-1,1);let c=null,f=1,gl=0;
+  // the turtle's own picture is redrawn every other frame (turtles move slowly); it is placed every frame
+  if(fresh)for(let y=-Rr;y<=Rr;y++)for(let x=-Rr;x<=Rr;x++){const lx=(x*ca+y*sa)/sc,ly=(-x*sa+y*ca)/sc-sway,light=clamp(-(x+y*1.2)/(Rr*1.4),-1,1);let c=null,f=1,gl=0;
     const se=(lx/RX)**2+(ly/RY)**2;
-    if(se<=1){const u=lx/RX*7.2,w=ly/RY*5.7,pr=turtlePat(TP,u,w,se,.5/sc);
+    if(se<=1){const u=lx/RX*7.2,w=ly/RY*5.7,pr=LUT.get(u,w);
       if(pr){const key=pr[0],r=pr[1],h=Math.sqrt(1-se);
         if(key==='flower')c=pr[2]>.5?[248,190,214]:[250,246,228];else c=K[key];
         f=.72+.2*h+.18*r*(1-se*.5)+.2*light*h;if(se>.93&&key!=='glow')f*=.72;if(pat==='plain'||pat==='snap')f+=.08*h;
@@ -962,14 +968,14 @@ function updCraws(dt){for(let i=craws.length-1;i>=0;i--){const c=craws[i];
   else if(c.st==='pause'){if(Math.random()<dt*.6)c.a+=rand(-.4,.4);if(c.t<0){c.st='walk';c.t=rand(2,6);}}
   else if(c.st==='claws'){if(c.t<0){c.st='pause';c.t=rand(1,2);}}
   else{const nx=c.x-Math.cos(c.a)*38*dt,ny=c.y-Math.sin(c.a)*38*dt;if(distAt(nx,ny)>1.5){c.x=nx;c.y=ny;}if(c.t<0){c.st='pause';c.t=rand(1.5,3);}}}}
-const CRC={};function crawCols(v){if(CRC[v])return CRC[v];const V=CRAW_V[v]||CRAW_V.swamp;return CRC[v]={br:C(V.br),dk:C(V.dk),lt:C(V.lt),cl:C(V.cl),acc:C(V.acc||V.lt),tip:C(V.lt).map(q=>Math.min(255,q*1.1))};}
-function drawCraws(){
+const CRC={};let CR_DRAWN=[],CR_MK=null,CR_ST=0;function crawCols(v){if(CRC[v])return CRC[v];const V=CRAW_V[v]||CRAW_V.swamp;return CRC[v]={br:C(V.br),dk:C(V.dk),lt:C(V.lt),cl:C(V.cl),acc:C(V.acc||V.lt),tip:C(V.lt).map(q=>Math.min(255,q*1.1))};}
+function drawCraws(){if(!CR_MK||CR_MK.length!==W*H)CR_MK=new Uint32Array(W*H);
   for(const c of craws){const V=CRAW_V[c.v]||CRAW_V.swamp,K=crawCols(c.v),pat=V.pat,glass=pat==='glass',cs=c.st==='claws'?1:0,t0=Math.min(.97,.2+murk*.2+c.leaving*.75),t=V.myth?t0*.45:t0,ca=Math.cos(c.a),sa=Math.sin(c.a),s=c.sc,tail=c.st==='flee'?Math.sin(T*40)*.8:0;
     const W2=(lx,ly)=>[c.x+(ca*lx-sa*ly)*s,c.y+(sa*lx+ca*ly)*s];
     const px=(lx,ly,col,a=1)=>{const [x,y]=W2(lx,ly);mix(x,y,[lerp(col[0],WATER_TINT[0],t),lerp(col[1],WATER_TINT[1],t),lerp(col[2],WATER_TINT[2],t)],a);};
     for(let k=-5;k<=4;k++){const [x,y]=W2(k,0);mul(x+2,y+3,glass?.92:.85);}
     for(let k=0;k<3;k++)for(const sd of [-1,1]){const lg=Math.sin(c.lp+k*1.7+(sd>0?PI:0))*.5;px(.6-k*1.1+lg,sd*2.3,K.dk,.75);px(.6-k*1.1+lg*1.4,sd*3,K.dk,.4);}
-    const R2=Math.ceil(9*s/1.2),drawn=new Set();
+    const R2=Math.ceil(9*s/1.2),drawn=CR_DRAWN;drawn.length=0;CR_ST+=2;
     for(let y=-R2;y<=R2;y++)for(let x=-R2;x<=R2;x++){const lx=(x*ca+y*sa)/s,ly=(-x*sa+y*ca)/s;let col=null,f=1,gem=0;
       const ec=((lx-1)/2.2)**2+(ly/1.5)**2,et=((lx+2.6)/2.2)**2+(ly/1.2)**2;
       if(ec<=1){col=ly<-.5?K.lt:K.br;if(Math.abs(ly)<.3&&lx<1.6)col=K.dk;f=1.08-ec*.25;
@@ -985,9 +991,9 @@ function drawCraws(){
       if(!col)continue;const X=Math.round(c.x)+x,Y=Math.round(c.y)+y;if(!inb(X,Y)||mask[Y*W+X]!==2)continue;
       if(glass&&hash(X*3+((T*4)|0),Y)>.93){col=K.acc;f=1.2;}
       const r=clamp(col[0]*f,0,255),g=clamp(col[1]*f,0,255),bb=clamp(col[2]*f,0,255),tn=gem?t*.3:t;
-      drawn.add(Y*W+X);if(glass)mixI(Y*W+X,lerp(r,WATER_TINT[0],tn),lerp(g,WATER_TINT[1],tn),lerp(bb,WATER_TINT[2],tn),.72);
+      drawn.push(Y*W+X);CR_MK[Y*W+X]=CR_ST;if(glass)mixI(Y*W+X,lerp(r,WATER_TINT[0],tn),lerp(g,WATER_TINT[1],tn),lerp(bb,WATER_TINT[2],tn),.72);
       else fb[Y*W+X]=P(lerp(r,WATER_TINT[0],tn),lerp(g,WATER_TINT[1],tn),lerp(bb,WATER_TINT[2],tn));}
-    {const ol=(1-t0)*(glass?.18:.32);if(ol>.02){const done=new Set();for(const i of drawn)for(const j of [i-1,i+1,i-W,i+W])if(!drawn.has(j)&&!done.has(j)&&j>=0&&j<W*H&&mask[j]===2){done.add(j);mulI(j,1-ol);}}}
+    {const ol=(1-t0)*(glass?.18:.32);if(ol>.02){const D=CR_ST,E=CR_ST+1,NN=W*H;for(let q=0;q<drawn.length;q++){const i=drawn[q];for(let z=0;z<4;z++){const j=z===0?i-1:z===1?i+1:z===2?i-W:i+W;if(j>=0&&j<NN&&CR_MK[j]!==D&&CR_MK[j]!==E&&mask[j]===2){CR_MK[j]=E;mulI(j,1-ol);}}}}}
     for(const sd of [-1,1])for(let k=1;k<=4;k++)px(2.6+k*1.3,sd*(.6+k*.45+Math.sin(T*2+c.lp+sd)*.25*k/4),K.lt,.45);}}
 
 // ================= frogs =================
@@ -2371,12 +2377,13 @@ function drawKoiMark(){if(!kCardOn())return;const k=kSel;let mx,my;if(kKind==='k
 function kCardTap(ix,iy){if(!kCardOn())return false;const r=kCardRect();if(ix<r.x||ix>=r.x+r.w||iy<r.y||iy>=r.y+r.h)return false;
   const c=kCardX();if(ix>=c.x-4&&ix<c.x+c.w+4&&iy>=c.y-4&&iy<c.y+c.h+4){kSel=null;sfx('close');}return true;}
 // ================= cheat menu ("=" key): fine-tune everything =================
-const CH={grow:1,spd:1,nocap:0,lock:{},ff:null},CH_GROW=[1,2,5,10,25,100],CH_SPD=[1,2,4,8],CH_HP=[null,0,25,50,75,100];
+const CH={grow:1,spd:1,nocap:0,lock:{},ff:null,fps:0,showfps:(()=>{try{return localStorage.getItem('pp.fps')==='1';}catch(e){return false;}})()},CH_GROW=[1,2,5,10,25,100],CH_SPD=[1,2,4,8],CH_HP=[null,0,25,50,75,100];
 let cheatPg=0,cheatKoi=0;
 const liveN=a=>a.filter(o=>!o.leaving).length,lastLive=a=>{for(let i=a.length-1;i>=0;i--)if(!a[i].leaving)return a[i];return null;};
 const goAway=o=>{if(!o)return;if(o.leave)o.leave();else o.leaving=.01;};
 const cyc=(arr,v,d)=>arr[(arr.indexOf(v)+d+arr.length)%arr.length];
 function cheatFish(t,d){if(d>0){fishes.push(makeFish(t,true));discover(t==='shub'?'shubunkin':'orfe');}else goAway(lastLive(fishes.filter(f=>f.t===t)));}
+function drawFPS(){if(!CH.showfps||gameState!=='play')return;const s='FPS '+Math.round(CH.fps||0),w=tw7(s)+8,x=Math.round(W/2-w/2);panel(x,4,w,13,false);text7(s,x+4,7,CH.fps<40?PC('#f08a6a'):PC('#a8e070'));}
 function cheatRows(){const KT=Object.keys(KOI_ALL),kt=KT[cheatKoi%KT.length];
   if(cheatPg===0)return {t:'ANIMALS',cols:2,rows:[
     {l:'KOI',v:()=>koiCount(),f:d=>{if(d>0){const t=pick(Object.keys(KOI_T)),k=new Koi(t,true);koi.push(k);discover('koi_'+t);}else goAway(lastLive(koi));}},
@@ -2400,7 +2407,8 @@ function cheatRows(){const KT=Object.keys(KOI_ALL),kt=KT[cheatKoi%KT.length];
     {l:'GROW ALL TO ADULT',b:'GROW',f:()=>{let n=0;for(const k of koi)if(!k.leaving&&k.g<2){k.g=2;n++;}for(const f of fishes)if(!f.leaving&&f.g<2){f.g=2;n++;}for(const t of turtles)if(t.baby){t.baby=false;n++;}for(const t of tads)t.age=.999;goalAdd('grow',n);toast(n?n+' animals grew up!':'Everyone is already full size',PC('#a8e070'));}},
     {l:'GROWTH SPEED',v:()=>'x'+CH.grow,f:d=>{CH.grow=cyc(CH_GROW,CH.grow,d);}},
     {l:'BREED KOI NOW',b:'BREED',f:()=>{const st=breedState();if(st!=='READY'){toast('Breeding: '+st.toLowerCase(),PC('#f08a6a'));return;}S.breedT=0;toast('Two koi are courting...',PC('#f8b070'));}},
-    {l:'UNLOCK KOI JOURNAL',b:'ALL',f:()=>{for(const t of KT)discover('koi_'+t);toast('Every koi is now in your journal',PC('#f8d860'));}}]};
+    {l:'UNLOCK KOI JOURNAL',b:'ALL',f:()=>{for(const t of KT)discover('koi_'+t);toast('Every koi is now in your journal',PC('#f8d860'));}},
+    {l:'FPS COUNTER',v:()=>CH.showfps?'ON':'OFF',f:()=>{CH.showfps=!CH.showfps;try{localStorage.setItem('pp.fps',CH.showfps?'1':'0');}catch(e){}}}]};
   return {t:'POND AND TIME',cols:1,rows:[
     {l:'RIPPLES',v:()=>Math.floor(S.rip),w:60,f:d=>{S.rip=Math.max(0,S.rip+d*1000);}},
     {l:'LOCK HEALTH',v:()=>forceH===null?'OFF':forceH,f:d=>{forceH=cyc(CH_HP,forceH,d);}},
@@ -3590,29 +3598,40 @@ function drawLeaf(l,sx,sy){const c=C(l.c),ca=Math.cos(l.a),sa=Math.sin(l.a),fade
   for(const [u,v,cc] of pts)mix(sx+ca*u-sa*v,sy+sa*u+ca*v,cc,fade);}
 
 const ALGC=C('#4a7442'),ALGC2=C('#365a36'),MURKC=C('#5c6a3c');
+// render caches: water base, shimmer pattern and reflection pixel list are rebuilt only when their inputs change
+let WB=null,WBkey='',RFN=0,CQ=null,CQwi=null,SHk='',SHa=null,SHb=null,SHwi=null,RFI=null,RFR=null,RFwi=null;
 function render(){
-  fb.set(bg);
+  RFN++;
   const L=lightAt(hour),lum=(L[0]+L[1]+L[2])/3;dayAmt=clamp((lum-.45)/.45,0,1);nightAmt=clamp((.75-lum)/.35,0,1);
   // algae + murk scale with water clarity
   {const th=.71-murk*.32,th2=th+.07,wt=waterTier(healthShown),wS=seaTint(wt[1]),wD=seaTint(wt[2]),wA=wt[3];
    for(let j=0;j<3;j++)WATER_TINT[j]=lerp(wS[j],wD[j],.55);
+   const key=BGV+'|'+WI.length+'|'+Math.round(th*400)+'|'+wS.map(v=>Math.round(v*2)).join()+'|'+wD.map(v=>Math.round(v*2)).join()+'|'+Math.round(wA*400);
+   if(WB&&WB.length===fb.length&&key===WBkey)fb.set(WB);else{fb.set(bg);WBkey=key;
    for(let k=0;k<WI.length;k++){const i=WI[k],a=ALG[i];
     if(dist[i]>3){if(a>th2)mixI(i,ALGC2[0],ALGC2[1],ALGC2[2],.45);else if(a>th)mixI(i,ALGC[0],ALGC[1],ALGC[2],.36);}
     {const t=WDT[i],A=Math.min(.92,wA*(.55+.45*Math.min(1,dist[i]/6))+t*.14);mixI(i,wS[0]+(wD[0]-wS[0])*t,wS[1]+(wD[1]-wS[1])*t,wS[2]+(wD[2]-wS[2])*t,A);
      // deeper water: the middle of the pond falls away into a darker blue-green
-     if(t>.25)mulI(i,1-.2*(t-.25)/.75);}}}
+     if(t>.25)mulI(i,1-.2*(t-.25)/.75);}}
+   if(!WB||WB.length!==fb.length)WB=new Uint32Array(fb.length);WB.set(fb);}}
   drawSubmerged();drawNests();
   drawTads();drawHermit('water');drawCraws();drawAerators();drawTurtle();drawMinnows();drawBrowns();drawFish();for(const k of koi)k.drawShadow();for(const k of koi)k.draw();
+  {const sox=(T*2.2)|0,soy=(T*1.1)|0,k2=sox+','+soy;
+   if(SHwi!==WI||k2!==SHk){SHwi=WI;SHk=k2;if(!SHa||SHa.length!==WI.length){SHa=new Uint8Array(WI.length);SHb=new Uint8Array(WI.length);}
+     for(let k=0;k<WI.length;k++){const i=WI[k],x=i%W,y=(i/W)|0,lv=stile[((y+soy)&127)*ST+((x+sox)&127)],v=lv+(bay(x,y)-.5)*.05;SHa[k]=lv>.56?2:lv>.52?1:0;SHb[k]=v>.56?2:v>.52?1:0;}}}
   {const ci=(dayAmt*(1-rain*.7)*.9+.08)*(1-murk*.55);
    if(ci>.02){const ft=T*3.2,fi=Math.floor(ft),fr=ft-fi,A0=causA[fi%CF],A1=causA[(fi+1)%CF],gt=T*2.6,gi=Math.floor(gt),gr=gt-gi,B0=causB[gi%CF],B1=causB[(gi+1)%CF];
     for(let y=0;y<H;y++)cRow[y]=Math.sin(y*.09+T*1.4)*2.2+Math.sin(y*.031-T*.7)*1.5;for(let x=0;x<W;x++)cCol[x]=Math.sin(x*.075+T*1.15)*2+Math.sin(x*.027+T*.6)*1.4;
     const ax=T*1.3,ay=T*.6,bx=-T*.9,by=T*1.1,sox=(T*2.2)|0,soy=(T*1.1)|0;
-    for(let k=0;k<WI.length;k++){const i=WI[k],x=i%W,y=(i/W)|0,sx=x+cRow[y],sy=y+cCol[x];
+    if(CQwi!==WI||!CQ||CQ.length!==WI.length){CQ=new Uint8Array(WI.length);CQwi=WI;}
+    const par=RFN%3;
+    for(let k=par;k<WI.length;k+=3){const i=WI[k],x=i%W,y=(i/W)|0,sx=x+cRow[y],sy=y+cCol[x];
       const ia=((Math.floor(sy+ay)&127)<<7)|(Math.floor(sx+ax)&127),ib=((Math.floor(sy*.92+by+40)&127)<<7)|(Math.floor(sx*.92+bx+17)&127);
       const va=(A0[ia]+(A1[ia]-A0[ia])*fr)/255,vb=(B0[ib]+(B1[ib]-B0[ib])*gr)/255;
-      const c=(va*.5+vb*.5)*.75+va*vb*.7;if(c<.07)continue;
-      const dd=dist[i],depth=dd<8?1:dd<34?1-(dd-8)/26*.85:.15,lv=stile[((y+soy)&127)*ST+((x+sox)&127)],shade=lv>.56?.25:lv>.52?.6:1,amt=c*ci*depth*shade*52;
-      const q=Math.floor(amt/4+bay(x,y))*4;if(q>0)addI(i,q*.92,q,q*.5);}}}
+      const c=(va*.5+vb*.5)*.75+va*vb*.7;if(c<.07){CQ[k]=0;continue;}
+      const dd=dist[i],depth=dd<8?1:dd<34?1-(dd-8)/26*.85:.15,sh=SHa[k],shade=sh===2?.25:sh===1?.6:1,amt=c*ci*depth*shade*52;
+      const q=Math.floor(amt/4+bay(x,y))*4;CQ[k]=q>0?Math.min(255,q):0;}
+    for(let k=0;k<WI.length;k++){const q=CQ[k];if(q)addI(WI[k],q*.92,q,q*.5);}}}
   for(const r of ripples){const a=1-r.r/r.max,n=Math.max(8,r.r*7),s=34*a*r.str;
     for(let k=0;k<n;k++){const t=k/n*TAU,x=(r.x+Math.cos(t)*r.r)|0,y=(r.y+Math.sin(t)*r.r*.82)|0;if(isWater(x,y))addI(y*W+x,s,s,s*1.05);}
     if(r.r>3){const ir=r.r*.6;for(let k=0;k<n*.6;k++){const t=k/(n*.6)*TAU,x=(r.x+Math.cos(t)*ir)|0,y=(r.y+Math.sin(t)*ir*.82)|0;if(isWater(x,y))mulI(y*W+x,1-.12*a);}}}
@@ -3625,9 +3644,9 @@ function render(){
   drawDucks();
   drawFood();
   drawStriders();
-  {const sox=(T*2.2)|0,soy=(T*1.1)|0,ss=.35+.65*dayAmt;for(let k=0;k<WI.length;k++){const i=WI[k],x=i%W,y=(i/W)|0,v=stile[((y+soy)&127)*ST+((x+sox)&127)]+(bay(x,y)-.5)*.05;
-    if(v>.56)mulI(i,1-.2*ss);else if(v>.52)mulI(i,1-.1*ss);}}
-  {const sky=dayAmt*(1-rain*.6),wob=T*1.3;for(let k=0;k<WI.length;k++){const i=WI[k],r=WREF[i],x=i%W,y=(i/W)|0;
+  {const ss=.35+.65*dayAmt,m2=1-.2*ss,m1=1-.1*ss;for(let k=0;k<WI.length;k++){const c=SHb[k];if(c===2)mulI(WI[k],m2);else if(c===1)mulI(WI[k],m1);}}
+  if(RFwi!==WI){RFwi=WI;const a=[];for(let k=0;k<WI.length;k++)if(WREF[WI[k]]<44)a.push(WI[k]);RFI=Int32Array.from(a);}
+  {const sky=dayAmt*(1-rain*.6),wob=T*1.3;for(let k=0;k<RFI.length;k++){const i=RFI[k],r=WREF[i],x=i%W,y=(i/W)|0;
       if(r<16){const f=(1-r/16),rip=Math.sin(y*.9+wob+x*.05)>.6?.7:1;mixI(i,24,40,26,(.38*f*f)*rip);if(r<3)mulI(i,.86);}
       else if(sky>.05&&r<44){const f=(1-(r-16)/28)*.08*sky;if(((x+y*3+((T*2)|0))%9)>2)mixI(i,168,186,190,f);}}}
   if(dayAmt>.5&&rain<.3){for(let k=0;k<45;k++){const slot=Math.floor(T*3+k*.37);const x=(hash(k,slot)*W)|0,y=(hash(k+99,slot)*H)|0;if(isWater(x,y)&&hash(k,slot+7)>.4){mix(x,y,[255,255,240],.85);mix(x+1,y,[255,255,240],.4);mix(x-1,y,[255,255,240],.4);}}}
@@ -3677,7 +3696,7 @@ function render(){
   drawDragon();drawSparkles();drawEmotes();drawPops();
   if(gameState==='play'){drawRemoveMarks();drawGhost();drawKoiMark();}
   applyCam();
-  if(gameState==='play'){const eo=a=>1-(1-a)**3;if(panelOpen){PN.y=PN_Y+Math.round((1-eo(panelA))*18);drawPanel();PN.y=PN_Y;}if(journalOpen){JN.y=PN_Y+Math.round((1-eo(journalA))*18);drawJournal();JN.y=PN_Y;}drawHUD();drawKoiCard();drawSparklesUI();drawSettings();drawRank();drawTut();drawEnd();drawMenuBox();drawConfirm();}else{drawTitle();drawSettings();drawMenuBox();drawConfirm();}
+  if(gameState==='play'){const eo=a=>1-(1-a)**3;if(panelOpen){PN.y=PN_Y+Math.round((1-eo(panelA))*18);drawPanel();PN.y=PN_Y;}if(journalOpen){JN.y=PN_Y+Math.round((1-eo(journalA))*18);drawJournal();JN.y=PN_Y;}drawHUD();drawKoiCard();drawFPS();drawSparklesUI();drawSettings();drawRank();drawTut();drawEnd();drawMenuBox();drawConfirm();}else{drawTitle();drawSettings();drawMenuBox();drawConfirm();}
   if(fade>0){const f=1-fade;for(let i=0;i<fb.length;i++)mulI(i,f);}
   lowCtx.putImageData(img,0,0);ctx.imageSmoothingEnabled=false;ctx.drawImage(lowCv,0,0,cv.width,cv.height);
   if(gameState==='play'&&panelOpen&&panelTab==='shop'){PN.y=PN_Y+Math.round((1-(1-(1-panelA)**3))*18);drawShopHD(ctx,1-fade);PN.y=PN_Y;}
@@ -3698,7 +3717,7 @@ function render(){
  addEventListener('orientationchange',onResize);addEventListener('resize',onResize);}
 try{if(sessionStorage.getItem('pp.resume')){sessionStorage.removeItem('pp.resume');gameState='play';cam.z=cam.tz=DEFAULT_Z;cam.x=CX;cam.y=CY;clampCam();}}catch(e){}
 let last=0;
-function frame(now){requestAnimationFrame(frame);if(now-last<1000/62)return;const dt=Math.min(.05,(now-last)/1000||.016);last=now;for(let k=0;k<(gameState==='play'?CH.spd:1);k++)update(dt);render();}
+function frame(now){requestAnimationFrame(frame);if(now-last<1000/62)return;const dt=Math.min(.05,(now-last)/1000||.016);last=now;for(let k=0;k<(gameState==='play'?CH.spd:1);k++)update(dt);render();{const nw=performance.now(),ms=nw-(CH.lt||nw-16.7);CH.lt=nw;CH.fps=CH.fps?CH.fps*.95+50/Math.max(1,ms):60;}}
 loadOrNew();
 for(let k=0;k<30;k++)update(1/30);render();requestAnimationFrame(t=>{last=t;requestAnimationFrame(frame);});
 window.__pond={S,get menuBox(){return menuBox},get lizard(){return lizard},sellAt:(x,y)=>sellAt(x,y),get minnows(){return minnows},get school(){return school},get craws(){return craws},get cam(){return cam},get W(){return W},get H(){return H},get kSel(){return kSel},cheat:{rows:()=>cheatRows(),spawnList,set spwI(v){spwI=v;},set pg(v){cheatPg=v;},CH},testRocks(list){rocks.length=0;for(const q of list)rocks.push(q);rebuildAfterRocks();},testFalls(){const p=pondPt(-PI/2,1.12);decor.push({t:'falls',x:Math.round(p[0]),y:Math.round(p[1]),seed:1,lvl:1,rt:0});},startDragon,get dragon(){return dragon},get endOpen(){return endOpen},set rankOpen(v){rankOpen=v},set tier(v){S.tier=v},tierReqs,get nests(){return nests},get courting(){return courting},set jTab(v){jTab=v;jSel=0;},set jSel(v){jSel=v},openJournal,get koiCap(){return koiCap()},breedState,set day(v){S.day=v;seasonSnap();},get season(){return season},get snowAmt(){return snowAmt},set snowAmt(v){snowAmt=v;},get health(){return health},get koi(){return koi},get lizardObj(){return lizard},get turtleObj(){return turtles[0]},get turtles(){return turtles},get ducks(){return ducks},get tads(){return tads},get eggs(){return eggs},layEggs,addKoi:(t,g,x,y,bf)=>{const k=new Koi(t,false,g,!!bf);k.x=x;k.y=y;k.a=0;k.st=999;koi.push(k);return k;},set hour(v){hour=v},tap,update,render,save,SHOP,selectTool,get panel(){return panelOpen},set panel(v){panelOpen=v},
