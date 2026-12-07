@@ -1129,7 +1129,7 @@ function ecoUpdate(dt){
   const nL=wsum(flora,f=>f.t==='lotus'),nI=wsum(flora,f=>f.t==='iris'),nB=wsum(flora,f=>f.t==='bamboo'),nS=wsum(flora,f=>SUBM.has(f.t));
   const plants=Math.min(1,(nP+nR*1.2+fl*.3+nL*1.3+nI*.8+nB*.5+nS*.7+tinyPads.length*.08)/16),shelter=Math.min(1,(nK*1.5+nP*.5+nR*.6+nL*.5+nB*.8+nI*.3+nS*.6)/14);
   const bio=koi.reduce((a,k)=>a+.35+.65*clamp(k.g/2,0,1),0)+turtles.reduce((a,t)=>a+(t.baby?.6:1.5),0)+ducks.length*.7+fishes.length*.4+(minnows.length+minnows2.length)*.05+craws.length*.2;
-  const floatL=leaves.filter(l=>l.st==='float').length+floaters.reduce((a,f)=>a+(f.st==='float'?(f.kind==='algae'?1.6*f.sz:f.kind==='weed'?1.4:.8):0),0);
+  const floatL=leaves.filter(l=>l.st==='float').length+floaters.reduce((a,f)=>a+(f.st==='float'?(f.kind==='algae'?1.6*f.sz:f.kind==='weed'?1.4:f.kind==='lentil'?.04*f.pts.length:.8):0),0);
   const aerO=[0,.18,.31,.4,.46][Math.min(4,S.aer)],aerC=[0,.15,.26,.33,.38][Math.min(4,S.aer)];
   const nWF=decor.filter(d=>d.t==='falls').reduce((a,d)=>a+1+(d.lvl||0)*.75,0);
   const Ot=clamp(.35+plants*.35+aerO+Math.min(.16,nS*.025)+nWF*.08+rain*.1-bio*.03-S.waste*.01,0,1);
@@ -1547,7 +1547,10 @@ let netPos=null,netSfxT=0,netRipT=0,netLast=null;
 const netR=()=>9/Math.sqrt(cam.z);
 function skimAt(wx,wy,r){let n=0;for(let k=leaves.length-1;k>=0;k--){const l=leaves[k];if(l.st!=='float')continue;if((l.x-wx)**2+(l.y-wy)**2<r*r){leaves.splice(k,1);n++;S.rip+=1;popRip(l.x,l.y,1);goalAdd('skim',1);if(rain>.25)goalAdd('rainskim',1);ripple(l.x,l.y,7,1.1,12);splashAt(l.x,l.y,3,.45);}}
   n+=skimFloaters(wx,wy,r);
-  if(n){const now=performance.now();if(now-netSfxT>90){sfx('swish');netSfxT=now;}}return n;}
+  if(n){const now=performance.now();if(now-netSfxT>90){sfx('swish');netSfxT=now;}
+    skimCombo=now-skimT<1400?skimCombo+n:n;skimT=now;const lv=Math.floor(skimCombo/5);if(lv>skimLv){skimLv=lv;const b=Math.min(6,1+lv);S.rip+=b;popRip(wx,wy-6,b);if(lv>=2)toast('Skim combo x'+skimCombo+'! +'+b,PC('#f8d860'));}
+    if(skimCombo<5)skimLv=0;}return n;}
+let skimCombo=0,skimT=0,skimLv=0;
 function netMove(sx,sy){netPos={x:sx,y:sy};if(uiHit(sx,sy))return;const [wx,wy]=s2w(sx,sy);skimAt(wx,wy,netR());
   const now=performance.now();if(netLast&&isWater(wx,wy)){const mv=Math.hypot(wx-netLast[0],wy-netLast[1]);netTrail+=mv;
     if(mv>3&&now-netRipT>140){ripple(wx,wy,4,.7,9);netRipT=now;}
@@ -2568,29 +2571,52 @@ function drawBugs(){for(const b of bugs){const ca=Math.cos(b.a),sa=Math.sin(b.a)
 
 // ================= floating contaminants to skim: algae mats, loose pondweed that rises from the bottom, waterlogged twigs, pollen =================
 let floaters=[],algaeTold=false;
-const FLOAT_REWARD={algae:2,weed:2,twig:1,pollen:1,coin:15,bottle:25};const TREASURE=new Set(['coin','bottle']);
+const FLOAT_REWARD={algae:2,weed:2,twig:1,pollen:1,lentil:1,coin:15,bottle:25};const TREASURE=new Set(['coin','bottle']);
 const BOTTLE_NOTES=['Wish you were here - the frogs','Feed the koi on Sundays','Look up at night','The turtle knows the way','Thank you for the clean water'];
 function spawnFloater(kind){let p=null;for(let k=0;k<40;k++){const q=randWater(kind==='algae'?4:8);const d=distAt(q[0],q[1]);if(kind==='algae'?d<22:d>8){p=q;break;}}if(!p)return;
   if(padAt(p[0],p[1],4))return;
-  floaters.push({kind,x:p[0],y:p[1],st:kind==='weed'||kind==='twig'||TREASURE.has(kind)?'rising':'float',t:0,a:rand(0,TAU),sz:kind==='algae'?0:1,life:rand(220,320),seed:(Math.random()*1e6)|0});
+  const fl={kind,x:p[0],y:p[1],st:kind==='weed'||kind==='twig'||TREASURE.has(kind)?'rising':'float',t:0,a:rand(0,TAU),sz:kind==='algae'?0:1,life:rand(220,320),seed:(Math.random()*1e6)|0};
+  if(kind==='lentil'){fl.pts=[];const n=(rand(14,24))|0,R=rand(7,10);for(let k=0;k<n*6&&fl.pts.length<n;k++){const a=rand(0,TAU),r=Math.sqrt(Math.random())*R,x=Math.round(Math.cos(a)*r),y=Math.round(Math.sin(a)*r*.75);if(fl.pts.some(q=>Math.abs(q[0]-x)<3&&Math.abs(q[1]-y)<3))continue;fl.pts.push([x,y,(Math.random()*3)|0]);}fl.acc=0;}
+  floaters.push(fl);
   if(kind==='algae'&&!algaeTold&&gameState==='play'){algaeTold=true;toast('Algae is blooming - skim it with the net',PC('#a8e070'));}}
+// algae spreads: a mature patch that is left alone seeds a new one beside it
+function algaeChild(f){for(let k=0;k<8;k++){const a=rand(0,TAU),d=rand(11,17),x=f.x+Math.cos(a)*d,y=f.y+Math.sin(a)*d*.8;if(isWater(x,y)&&distAt(x,y)>3&&!padAt(x,y,4)){floaters.push({kind:'algae',x,y,st:'float',t:0,a:rand(0,TAU),sz:.15,life:rand(220,320),seed:(Math.random()*1e6)|0});return;}}}
 function updFloaters(dt){
   const subN=flora.reduce((a,f)=>a+(SUBM.has(f.t)?1+(f.lvl||0):0),0),algK=1-Math.min(.6,subN*.05+tads.length*.02);
-  const rate={algae:(.012+murk*.06+Math.min(.05,S.waste*.006))*algK,weed:.008+Math.min(.06,S.waste*.008),twig:.012+wind*.01,pollen:dayAmt>.6&&rain<.3?.02:0,coin:health>=35?.0045:0,bottle:health>=50?.0016:0};
-  if(floaters.length<26)for(const k in rate)if(Math.random()<dt*rate[k]&&!(TREASURE.has(k)&&floaters.some(f=>TREASURE.has(f.kind))))spawnFloater(k);
+  const rate={algae:(.018+murk*.06+Math.min(.05,S.waste*.006))*algK,weed:.012+Math.min(.06,S.waste*.008),twig:.016+wind*.012+rain*.02,pollen:dayAmt>.6&&rain<.3?.02:0,lentil:(health<90?.014:.006)+murk*.02,coin:health>=35?.0045:0,bottle:health>=50?.0016:0};
+  if(floaters.length<34)for(const k in rate)if(Math.random()<dt*rate[k]&&!(TREASURE.has(k)&&floaters.some(f=>TREASURE.has(f.kind))))spawnFloater(k);
   for(let i=floaters.length-1;i>=0;i--){const f=floaters[i];f.t+=dt;
     if(f.st==='rising'){if(f.t>2.6){f.st='float';ripple(f.x,f.y,7,1.2,12);splashAt(f.x,f.y,4,.4);sfx('plop',.35);if(TREASURE.has(f.kind)){f.life=rand(40,60);toast(f.kind==='coin'?'Something shiny floated up!':'A bottle bobbed to the surface!',PC('#f8d860'));}}continue;}
-    if(f.kind==='algae')f.sz=Math.min(1,f.sz+dt/8);
+    if(f.kind==='algae'){f.sz=Math.min(1.2,f.sz+dt/14);f.cd=Math.max(0,(f.cd||0)-dt);if(f.sz>=1.1&&f.t>45&&!f.spr&&floaters.length<34&&floaters.filter(q=>q.kind==='algae').length<8&&Math.random()<dt*.03){f.spr=1;algaeChild(f);}}
     const dx=f.x-CX,dy=f.y-CY,vx=-dy*.025+wind*1,vy=dx*.018,nx=f.x+vx*dt,ny=f.y+vy*dt;if(distAt(nx,ny)>2&&!padAt(nx,ny,2)){f.x=nx;f.y=ny;}f.a+=dt*.1;
     f.life-=dt;if(f.life<0){if(!TREASURE.has(f.kind))S.waste+=.8;else ripple(f.x,f.y,5,.8,8);floaters.splice(i,1);}}}
-function skimFloaters(wx,wy,r){let n=0;for(let i=floaters.length-1;i>=0;i--){const f=floaters[i];if(f.st!=='float')continue;const rr=r+(f.kind==='algae'?3*f.sz:f.kind==='pollen'?3:1);
-  if((f.x-wx)**2+(f.y-wy)**2<rr*rr){floaters.splice(i,1);n++;popRip(f.x,f.y,FLOAT_REWARD[f.kind]||1);if(f.kind==='algae')goalAdd('algae',1);if(f.kind==='weed')goalAdd('weed',1);if(rain>.25&&!TREASURE.has(f.kind))goalAdd('rainskim',1);if(TREASURE.has(f.kind)){goalAdd('treasure',1);sfx('unlock');for(let k=0;k<14;k++){const a=rand(0,TAU),r2=rand(2,9);sparkles.push({x:f.x+Math.cos(a)*r2,y:f.y+Math.sin(a)*r2*.7,vy:-rand(6,14),t:rand(.7,1.3),m:0});}
+function skimFloaters(wx,wy,r){let n=0;for(let i=floaters.length-1;i>=0;i--){const f=floaters[i];if(f.st!=='float')continue;const rr=r+(f.kind==='algae'?(3+9*f.sz)*.8:f.kind==='lentil'?8:f.kind==='pollen'?3:1);
+  if((f.x-wx)**2+(f.y-wy)**2>=rr*rr)continue;
+  if(f.kind==='algae'){if(f.cd>0)continue;f.cd=.2;f.sz-=.42;n++;algaeBits(f.x+rand(-3,3),f.y+rand(-2,2),5);
+    if(f.sz>.12){S.rip+=1;popRip(f.x,f.y,1);ripple(wx,wy,6,1,10);continue;}}
+  if(f.kind==='lentil'){let got=0;for(let k=f.pts.length-1;k>=0;k--){const q=f.pts[k];if((f.x+q[0]-wx)**2+(f.y+q[1]-wy)**2<(r+1.5)**2){f.pts.splice(k,1);got++;}}
+    if(!got)continue;n++;f.acc+=got;algaeBits(wx,wy,Math.min(4,got));while(f.acc>=6){f.acc-=6;S.rip+=1;popRip(wx,wy,1);}if(f.pts.length>2)continue;}
+  {floaters.splice(i,1);n++;popRip(f.x,f.y,FLOAT_REWARD[f.kind]||1);if(f.kind==='algae')goalAdd('algae',1);if(f.kind==='weed')goalAdd('weed',1);if(rain>.25&&!TREASURE.has(f.kind))goalAdd('rainskim',1);if(TREASURE.has(f.kind)){goalAdd('treasure',1);sfx('unlock');for(let k=0;k<14;k++){const a=rand(0,TAU),r2=rand(2,9);sparkles.push({x:f.x+Math.cos(a)*r2,y:f.y+Math.sin(a)*r2*.7,vy:-rand(6,14),t:rand(.7,1.3),m:0});}
     toast(f.kind==='coin'?'Found an old coin! +15 ripples':'Message in a bottle: "'+pick(BOTTLE_NOTES)+'"',PC('#f8d860'));}else goalAdd('skim',1);S.rip+=FLOAT_REWARD[f.kind];ripple(f.x,f.y,8,1.1,12);splashAt(f.x,f.y,3,.45);}}return n;}
-function drawFloaters(){for(const f of floaters){const rng=mulberry(f.seed);
+// little green flecks that fly off the net when it scrapes algae or duckweed
+let gbits=[];function algaeBits(x,y,n){for(let k=0;k<n;k++)gbits.push({x,y,vx:rand(-14,14),vy:rand(-16,-4),t:0,c:Math.random()<.5});if(gbits.length>80)gbits.splice(0,gbits.length-80);}
+function drawGbits(dt){for(let k=gbits.length-1;k>=0;k--){const b=gbits[k];b.t+=dt;b.x+=b.vx*dt;b.y+=b.vy*dt;b.vy+=40*dt;if(b.t>.5){gbits.splice(k,1);continue;}mix(b.x,b.y,b.c?[120,184,64]:[78,138,46],.9*(1-b.t*1.6));}}
+// algae: an irregular film built from noise, with ragged edges, trailing filaments and trapped bubbles; cached per growth step
+const ALG_COL=[[54,92,40,.5],[66,112,44,.78],[84,132,52,.84],[122,166,74,.86]];
+function algMask(f){const st=Math.max(1,Math.round(f.sz*10));if(f.mk&&f.mk.st===st)return f.mk;
+  const sz=st/10,R=3+9*sz,rng=mulberry(f.seed),ox=(f.seed%977)*.37,oy=(f.seed%613)*.41,pts=[],Ri=Math.ceil(R+3);
+  for(let y=-Ri;y<=Ri;y++)for(let x=-Ri;x<=Ri;x++){const d=Math.hypot(x,y*1.25)/R;if(d>1.4)continue;
+    const n=vnoise(x*.26+ox,y*.26+oy)*.7+vnoise(x*.7+oy,y*.7+ox)*.3,v=n+.66-d;if(v<.44)continue;
+    const n2=vnoise(x*1.1+ox+7,y*1.1+oy);pts.push(x,y,v<.5?0:hash(x+ox|0,y+oy|0)>.975?4:n2>.66?3:n2>.42?2:1);}
+  for(let k=0;k<2+sz*2.5;k++){let a=rng()*TAU,x=Math.cos(a)*R*.8,y=Math.sin(a)*R*.65;const L=2+rng()*3.5*sz;for(let t=0;t<L;t++){a+=(rng()-.5)*.9;x+=Math.cos(a);y+=Math.sin(a)*.8;pts.push(Math.round(x),Math.round(y),0);}}
+  return f.mk={st,pts};}
+function drawFloaters(){drawGbits(1/60);for(const f of floaters){const rng=mulberry(f.seed);
+  if(f.kind==='lentil'){const cx=f.x,cy=f.y,jig=T*1.3+f.seed;for(const q of f.pts){const x=Math.round(cx+q[0]+Math.sin(jig+q[1])*.3),y=Math.round(cy+q[1]);if(!isWater(x,y))continue;
+      const c=q[2]===0?[140,196,80]:q[2]===1?[118,178,64]:[100,158,54];mix(x+1,y+2,[20,44,30],.3);mix(x,y,c.map(v=>Math.min(255,v*1.15)),.95);mix(x+1,y,c,.95);mix(x,y+1,c,.92);mix(x+1,y+1,c.map(v=>v*.75),.9);}continue;}
   if(f.st==='rising'){const p=Math.min(1,f.t/2.6);ell(f.x,f.y,2+p*3,1.5+p*2,j=>mulI(j,1-.3*p));for(let k=0;k<3;k++){const by=(f.t*3+k*.33)%1;mix(f.x+Math.sin(k*2+f.t*3)*2,f.y+2-by*4,[220,236,236],.6*(1-by));}continue;}
-  if(f.kind==='algae'){const s2=f.sz;for(let k=0;k<9;k++){const a=rng()*TAU,r=rng()*5*s2,cx=f.x+Math.cos(a)*r,cy=f.y+Math.sin(a)*r*.7,rad=(1.2+rng()*1.8)*s2+.4;
-      ell(cx,cy,rad,rad*.8,(j,x,y,nx,ny)=>{const d=nx*nx+ny*ny;fb[j]=PC(d>.7?'#3a5a1c':(-nx-ny)>.7?'#a8d060':(hash(x,y)>.5?'#6a9a30':'#5a8a2a'));});}
-    if(s2>.6)for(let k=0;k<3;k++)put(f.x+rng()*6-3,f.y+rng()*4-2,PC('#d8f0b0'));}
+  if(f.kind==='algae'){const M=algMask(f).pts,cx=Math.round(f.x),cy=Math.round(f.y),sh=((T*6)|0);
+    for(let k=0;k<M.length;k+=3){const x=cx+M[k],y=cy+M[k+1];if(x<0||y<0||x>=W||y>=H)continue;const i=y*W+x;if(mask[i]!==2)continue;const c=M[k+2];
+      if(c===4){mixI(i,226,244,206,.9);continue;}const A=ALG_COL[c];mixI(i,A[0],A[1],A[2],(((x+y*3+sh)%23)===0&&c>1)?A[3]*.7:A[3]);}}
   else if(f.kind==='weed'){// a loose tangle of pondweed that broke free and drifted up: thin wavy green strands with small leaves
     ell(f.x+2,f.y+3,5,2.6,j=>{if(mask[j]===2)mulI(j,.86);});
     for(let k=0;k<6;k++){const a0=rng()*TAU,len=5+rng()*5,ph=rng()*TAU,cw=rng()<.5?-1:1,dark=rng()<.4;let x=f.x+Math.cos(a0)*1.5,y=f.y+Math.sin(a0)*1.2,a=a0;
